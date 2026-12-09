@@ -2,7 +2,7 @@ import type { RouteLocation } from '@/types'
 import { RouterErrorCode } from '@/enums'
 import { NavigationFailure } from '@/errors'
 import { goBack } from '@/navigation'
-import { getPlatform } from '@/utils'
+import { getPlatform, getPlus } from '@/utils'
 import type { BackGuardDeps } from './type'
 
 /**
@@ -329,7 +329,7 @@ export class BackGuardManager {
 		if (typeof config !== 'function' || !getPlatform().isIOS) return
 		const value = config(this.deps.getCurrentRoute())
 		if (value === 'none' || value === 'close') {
-			plus.webview.currentWebview()?.setStyle({ popGesture: value })
+			getPlus()?.webview.currentWebview()?.setStyle({ popGesture: value })
 		}
 	}
 }

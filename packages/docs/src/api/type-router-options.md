@@ -269,7 +269,7 @@ const router = createRouter({
 })
 ```
 
-仅 iOS 生效；Android 使用物理返回键，由 `onBackPress` 接入守卫链。详见[守卫 - 返回守卫](../guide/guards#返回守卫-onbeforeback)。
+仅 iOS 生效；Android 使用物理返回键，由 `onBackPress` 接入守卫链。该配置可在所有平台直接声明，**无需**用 `#ifdef APP-PLUS` 包裹：库内部通过 `globalThis.plus` 安全读取 HTML5+ 对象，非 App 平台不会触碰 `plus`。详见[守卫 - 返回守卫](../guide/guards#返回守卫-onbeforeback)。
 
 ## 完整示例
 

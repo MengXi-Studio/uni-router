@@ -450,8 +450,9 @@ class UniRouter implements Router {
 	/**
 	 * 安装路由器到 Vue 应用实例
 	 *
-	 * 注册全局属性 `$router` 和 `$route`，并通过 provide/inject 机制
-	 * 使组件可以通过 `useRouter()` / `useRoute()` 访问路由器。
+	 * 注册全局属性 `$Router` / `$Route`（uni-router 专属，始终可用），
+	 * 并在 `$router` / `$route` 未被占用时兼容注册小写别名；
+	 * 同时通过 provide/inject 机制使组件可通过 `useRouter()` / `useRoute()` 访问路由器。
 	 * 同时注入全局 mixin，在每个页面 onShow 时自动调用 syncRoute() 同步路由状态。
 	 *
 	 * @param app - Vue 应用实例
@@ -460,7 +461,21 @@ class UniRouter implements Router {
 		// 通过 provide/inject 机制提供路由器
 		app.provide(ROUTER_SYMBOL, this)
 
-		// 仅在 $router 和 $route 未被定义时设置全局属性
+		// $Router / $Route 是 uni-router 专属别名，始终注册，避免 H5 平台内置的
+		// vue-router 占用 $router / $route 后导致本路由器无法通过 Options API 访问。
+		Object.defineProperty(app.config.globalProperties, '$Router', {
+			value: this,
+			writable: true,
+			enumerable: true,
+			configurable: true
+		})
+		Object.defineProperty(app.config.globalProperties, '$Route', {
+			enumerable: true,
+			configurable: true,
+			get: () => this.currentRoute
+		})
+
+		// 兼容既有用法：仅在 $router / $route 未被占用时设置（H5 可能被 vue-router 占用）
 		if (!('$router' in app.config.globalProperties)) {
 			app.config.globalProperties.$router = this
 		}

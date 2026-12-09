@@ -269,7 +269,7 @@ const router = createRouter({
 })
 ```
 
-iOS only; Android uses the physical back button, wired into the guard chain via `onBackPress`. See [Guards - Back Guard](../guide/guards#back-guard-onbeforeback).
+iOS only; Android uses the physical back button, wired into the guard chain via `onBackPress`. This option can be declared on every platform with **no** `#ifdef APP-PLUS` wrapper: the library reads HTML5+ safely through `globalThis.plus` and never touches `plus` on non-App platforms. See [Guards - Back Guard](../guide/guards#back-guard-onbeforeback).
 
 ## Full Example
 

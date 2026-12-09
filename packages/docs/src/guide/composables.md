@@ -440,25 +440,25 @@ export const useUserStore = defineStore('user', () => {
 
 ## 在选项式 API 中使用
 
-如果使用选项式 API，可通过 `this.$router` 和 `this.$route` 访问：
+如果使用选项式 API，推荐通过 uni-router 专属的 `this.$Router` 和 `this.$Route` 访问：
 
 ```vue
 <script>
 export default {
   computed: {
     currentPath() {
-      return this.$route.path
+      return this.$Route.path
     },
     pageTitle() {
-      return this.$route.meta.title
+      return this.$Route.meta.title
     }
   },
   methods: {
     navigate() {
-      this.$router.push({ name: 'about' })
+      this.$Router.push({ name: 'about' })
     },
     goBack() {
-      this.$router.back()
+      this.$Router.back()
     }
   }
 }
@@ -467,7 +467,7 @@ export default {
 
 ### 全局属性注册
 
-`app.use(router)` 会自动注册 `$router` 和 `$route` 全局属性：
+`app.use(router)` 会始终注册 `$Router` / `$Route`；小写 `$router` / `$route` 仅在未被占用时兼容注册，避免覆盖 uni-app H5 内置的 `vue-router`：
 
 ```ts
 // main.ts
@@ -477,7 +477,7 @@ import router from './router'
 
 export function createApp() {
   const app = createSSRApp(App)
-  app.use(router) // 注册 $router 和 $route
+  app.use(router) // 注册 $Router / $Route（以及未被占用时的 $router / $route）
   return { app }
 }
 ```

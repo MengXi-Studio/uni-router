@@ -97,7 +97,7 @@ import router from './router'
 
 export function createApp() {
   const app = createSSRApp(App)
-  app.use(router) // Register $router and $route global properties
+  app.use(router) // Registers $Router / $Route (lowercase aliases only when unoccupied)
   return { app }
 }
 ```
@@ -182,10 +182,12 @@ async function goBack() {
 
 ### Options API
 
+`$Router` / `$Route` are uni-router-owned aliases and are always available. Lowercase `$router` / `$route` are registered only when unoccupied, so they never overwrite the built-in `vue-router` on H5.
+
 ```vue
 <template>
   <view>
-    <text>Current path: {{ $route.path }}</text>
+    <text>Current path: {{ $Route.path }}</text>
     <button @click="goAbout">Go to About</button>
   </view>
 </template>
@@ -194,10 +196,10 @@ async function goBack() {
 export default {
   methods: {
     goAbout() {
-      this.$router.push({ name: 'about', query: { id: '1' } })
+      this.$Router.push({ name: 'about', query: { id: '1' } })
     },
     goBack() {
-      this.$router.back()
+      this.$Router.back()
     }
   }
 }

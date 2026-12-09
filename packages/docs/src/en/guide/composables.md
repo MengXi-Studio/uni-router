@@ -440,25 +440,25 @@ export const useUserStore = defineStore('user', () => {
 
 ## Using with Options API
 
-If using the Options API, access via `this.$router` and `this.$route`:
+If using the Options API, prefer uni-router's own `this.$Router` and `this.$Route`:
 
 ```vue
 <script>
 export default {
   computed: {
     currentPath() {
-      return this.$route.path
+      return this.$Route.path
     },
     pageTitle() {
-      return this.$route.meta.title
+      return this.$Route.meta.title
     }
   },
   methods: {
     navigate() {
-      this.$router.push({ name: 'about' })
+      this.$Router.push({ name: 'about' })
     },
     goBack() {
-      this.$router.back()
+      this.$Router.back()
     }
   }
 }
@@ -467,7 +467,7 @@ export default {
 
 ### Global Property Registration
 
-`app.use(router)` automatically registers the `$router` and `$route` global properties:
+`app.use(router)` always registers `$Router` / `$Route`. Lowercase `$router` / `$route` are registered only when unoccupied, so they never overwrite the built-in `vue-router` on H5:
 
 ```ts
 // main.ts
@@ -477,7 +477,7 @@ import router from './router'
 
 export function createApp() {
   const app = createSSRApp(App)
-  app.use(router) // Registers $router and $route
+  app.use(router) // Registers $Router / $Route (and lowercase aliases when unoccupied)
   return { app }
 }
 ```

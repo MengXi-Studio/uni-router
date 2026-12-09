@@ -649,6 +649,9 @@ function usePageChannel() {
 
 // src/utils/platform.ts
 var cached = null;
+function getPlus() {
+  return globalThis.plus;
+}
 function getPlatform() {
   if (cached) return cached;
   let uniPlatform = "";
@@ -659,7 +662,7 @@ function getPlatform() {
     osName = info.osName ?? info.platform ?? "";
   } catch {
   }
-  const isApp = uniPlatform === "app" || uniPlatform === "app-harmony" || uniPlatform === "" && typeof plus !== "undefined";
+  const isApp = uniPlatform === "app" || uniPlatform === "app-harmony" || uniPlatform === "" && getPlus() !== void 0;
   const isH5 = uniPlatform === "web" || uniPlatform === "" && typeof window !== "undefined" && typeof document !== "undefined";
   cached = {
     isApp,
@@ -920,4 +923,4 @@ var InterceptorPlugin = {
   }
 };
 
-export { AnimationPlugin, ChannelPlugin, DEFAULT_ANIMATION_DURATION, DEFAULT_GUARD_TIMEOUT, DEFAULT_READY_TIMEOUT, InterceptorPlugin, MAX_REDIRECT_DEPTH, NavigationFailure, PARAMS_KEY, ParamsPlugin, ROUTER_SYMBOL, RouterError, RouterErrorCode, UniApiError, UniEventChannel, __publicField, buildFullPath, createParamsManager, createRouteLocation, createStartLocation, getPlatform, isNavigationFailure, isObject, isSameQuery, isUniApiError, markRouterCall, noopChannel, normalizePath, onBeforeRouteLeave, parseQuery, safeGetCurrentPages, serializeQuery, useLink, usePageChannel, useRoute, useRouter, warn };
+export { AnimationPlugin, ChannelPlugin, DEFAULT_ANIMATION_DURATION, DEFAULT_GUARD_TIMEOUT, DEFAULT_READY_TIMEOUT, InterceptorPlugin, MAX_REDIRECT_DEPTH, NavigationFailure, PARAMS_KEY, ParamsPlugin, ROUTER_SYMBOL, RouterError, RouterErrorCode, UniApiError, UniEventChannel, __publicField, buildFullPath, createParamsManager, createRouteLocation, createStartLocation, getPlatform, getPlus, isNavigationFailure, isObject, isSameQuery, isUniApiError, markRouterCall, noopChannel, normalizePath, onBeforeRouteLeave, parseQuery, safeGetCurrentPages, serializeQuery, useLink, usePageChannel, useRoute, useRouter, warn };

@@ -231,7 +231,7 @@
 		</view>
 
 		<view class="section">
-			<view class="section-title">选项式 API - $router / $route 全局属性</view>
+			<view class="section-title">选项式 API - $Router / $Route 全局属性</view>
 			<OptionsApiDemo />
 		</view>
 	</view>

@@ -621,8 +621,9 @@ install(app: App): void
 
 安装时会注册以下内容：
 
-- **`$router`** — 全局属性，可通过 `this.$router` 访问路由器实例
-- **`$route`** — 全局属性（计算属性），可通过 `this.$route` 访问当前路由位置
+- **`$Router`** — 全局属性，始终注册，可通过 `this.$Router` 访问 uni-router 实例
+- **`$Route`** — 全局属性（计算属性），始终注册，可通过 `this.$Route` 访问当前路由位置
+- **`$router` / `$route`** — 兼容别名，仅在未被占用时注册（H5 端可能已被内置 `vue-router` 占用）
 - **provide** — 通过 `provide(ROUTER_SYMBOL, router)` 注入路由器实例，使 `useRouter()` / `useRoute()` 可用
 - **全局 mixin** — 注入 `onShow` 钩子，在每个页面 `onShow` 时自动调用 `router.syncRoute()` 同步路由状态（mixin 钩子先于组件自身钩子执行，`syncRoute` 内部有去重机制）
 - **markReady** — 标记路由器为就绪状态，所有等待中的 `isReady()` Promise 将被 resolve

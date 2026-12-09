@@ -623,8 +623,9 @@ install(app: App): void
 
 The installation registers the following:
 
-- **`$router`** — Global property, accessible via `this.$router`
-- **`$route`** — Global property (computed), accessible via `this.$route` for current route location
+- **`$Router`** — Global property, always registered, accessible via `this.$Router` for the uni-router instance
+- **`$Route`** — Global property (computed), always registered, accessible via `this.$Route` for the current route location
+- **`$router` / `$route`** — Compatibility aliases, registered only when unoccupied (may be taken by the built-in `vue-router` on H5)
 - **provide** — Injects the router instance via `provide(ROUTER_SYMBOL, router)`, enabling `useRouter()` / `useRoute()`
 - **Global mixin** — Injects an `onShow` hook that automatically calls `router.syncRoute()` in each page's `onShow` to sync route state (mixin hook runs before the component's own hooks, `syncRoute` has built-in deduplication)
 - **markReady** — Marks the router as ready, resolving all pending `isReady()` Promises

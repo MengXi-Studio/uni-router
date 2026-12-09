@@ -254,6 +254,9 @@ function createGuardManager(guardTimeout = DEFAULT_GUARD_TIMEOUT) {
 
 // src/utils/platform.ts
 var cached = null;
+function getPlus() {
+  return globalThis.plus;
+}
 function getPlatform() {
   if (cached) return cached;
   let uniPlatform = "";
@@ -264,7 +267,7 @@ function getPlatform() {
     osName = info.osName ?? info.platform ?? "";
   } catch {
   }
-  const isApp = uniPlatform === "app" || uniPlatform === "app-harmony" || uniPlatform === "" && typeof plus !== "undefined";
+  const isApp = uniPlatform === "app" || uniPlatform === "app-harmony" || uniPlatform === "" && getPlus() !== void 0;
   const isH5 = uniPlatform === "web" || uniPlatform === "" && typeof window !== "undefined" && typeof document !== "undefined";
   cached = {
     isApp,
@@ -1557,7 +1560,7 @@ var BackGuardManager = class {
     if (typeof config !== "function" || !getPlatform().isIOS) return;
     const value = config(this.deps.getCurrentRoute());
     if (value === "none" || value === "close") {
-      plus.webview.currentWebview()?.setStyle({ popGesture: value });
+      getPlus()?.webview.currentWebview()?.setStyle({ popGesture: value });
     }
   }
 };
@@ -1920,14 +1923,26 @@ var UniRouter = class {
   /**
    * 安装路由器到 Vue 应用实例
    *
-   * 注册全局属性 `$router` 和 `$route`，并通过 provide/inject 机制
-   * 使组件可以通过 `useRouter()` / `useRoute()` 访问路由器。
+   * 注册全局属性 `$Router` / `$Route`（uni-router 专属，始终可用），
+   * 并在 `$router` / `$route` 未被占用时兼容注册小写别名；
+   * 同时通过 provide/inject 机制使组件可通过 `useRouter()` / `useRoute()` 访问路由器。
    * 同时注入全局 mixin，在每个页面 onShow 时自动调用 syncRoute() 同步路由状态。
    *
    * @param app - Vue 应用实例
    */
   install(app) {
     app.provide(ROUTER_SYMBOL, this);
+    Object.defineProperty(app.config.globalProperties, "$Router", {
+      value: this,
+      writable: true,
+      enumerable: true,
+      configurable: true
+    });
+    Object.defineProperty(app.config.globalProperties, "$Route", {
+      enumerable: true,
+      configurable: true,
+      get: () => this.currentRoute
+    });
     if (!("$router" in app.config.globalProperties)) {
       app.config.globalProperties.$router = this;
     }

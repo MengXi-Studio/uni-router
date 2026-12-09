@@ -224,7 +224,7 @@ export function createApp() {
 ```
 
 ::: tip Installation timing
-`app.use(router)` triggers `install`, registers global properties `$router` / `$route`, and injects the router instance via `provide`, making `useRouter()` / `useRoute()` available. It also marks the router as ready, resolving all pending `isReady()` Promises.
+`app.use(router)` triggers `install`, always registers uni-router-owned global properties `$Router` / `$Route` (lowercase `$router` / `$route` are registered only when unoccupied), and injects the router instance via `provide`, making `useRouter()` / `useRoute()` available. It also marks the router as ready, resolving all pending `isReady()` Promises.
 :::
 
 ### Using the Router in a Pinia Store

@@ -97,7 +97,7 @@ import router from './router'
 
 export function createApp() {
   const app = createSSRApp(App)
-  app.use(router) // 注册 $router 和 $route 全局属性
+  app.use(router) // 注册 $Router / $Route 全局属性（小写 $router / $route 仅在未被占用时兼容注册）
   return { app }
 }
 ```
@@ -182,10 +182,12 @@ async function goBack() {
 
 ### 选项式 API
 
+`$Router` / `$Route` 是 uni-router 专属别名，始终可用；小写 `$router` / `$route` 仅在未被 H5 内置 `vue-router` 等框架占用时兼容注册。
+
 ```vue
 <template>
   <view>
-    <text>当前路径：{{ $route.path }}</text>
+    <text>当前路径：{{ $Route.path }}</text>
     <button @click="goAbout">前往关于页</button>
   </view>
 </template>
@@ -194,10 +196,10 @@ async function goBack() {
 export default {
   methods: {
     goAbout() {
-      this.$router.push({ name: 'about', query: { id: '1' } })
+      this.$Router.push({ name: 'about', query: { id: '1' } })
     },
     goBack() {
-      this.$router.back()
+      this.$Router.back()
     }
   }
 }

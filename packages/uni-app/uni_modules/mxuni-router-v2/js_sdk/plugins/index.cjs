@@ -412,6 +412,9 @@ function usePageChannel() {
 
 // src/utils/platform.ts
 var cached = null;
+function getPlus() {
+  return globalThis.plus;
+}
 function getPlatform() {
   if (cached) return cached;
   let uniPlatform = "";
@@ -422,7 +425,7 @@ function getPlatform() {
     osName = info.osName ?? info.platform ?? "";
   } catch {
   }
-  const isApp = uniPlatform === "app" || uniPlatform === "app-harmony" || uniPlatform === "" && typeof plus !== "undefined";
+  const isApp = uniPlatform === "app" || uniPlatform === "app-harmony" || uniPlatform === "" && getPlus() !== void 0;
   const isH5 = uniPlatform === "web" || uniPlatform === "" && typeof window !== "undefined" && typeof document !== "undefined";
   cached = {
     isApp,

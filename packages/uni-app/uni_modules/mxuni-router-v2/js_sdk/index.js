@@ -1,4 +1,4 @@
-import { createStartLocation, __publicField, DEFAULT_READY_TIMEOUT, DEFAULT_GUARD_TIMEOUT, createParamsManager, RouterError, NavigationFailure, isUniApiError, ROUTER_SYMBOL, getPlatform, MAX_REDIRECT_DEPTH, buildFullPath, createRouteLocation, warn, normalizePath, safeGetCurrentPages, isSameQuery, isObject, DEFAULT_ANIMATION_DURATION, markRouterCall, UniApiError, parseQuery, serializeQuery, PARAMS_KEY } from './chunk-4Y6NILT2.js';
+import { createStartLocation, __publicField, DEFAULT_READY_TIMEOUT, DEFAULT_GUARD_TIMEOUT, createParamsManager, RouterError, NavigationFailure, isUniApiError, ROUTER_SYMBOL, getPlatform, getPlus, MAX_REDIRECT_DEPTH, buildFullPath, createRouteLocation, warn, normalizePath, safeGetCurrentPages, isSameQuery, isObject, DEFAULT_ANIMATION_DURATION, markRouterCall, UniApiError, parseQuery, serializeQuery, PARAMS_KEY } from './chunk-4Y6NILT2.js';
 export { AnimationPlugin, ChannelPlugin, DEFAULT_ANIMATION_DURATION, InterceptorPlugin, NavigationFailure, ParamsPlugin, ROUTER_SYMBOL, RouterError, RouterErrorCode, UniApiError, UniEventChannel, isNavigationFailure, noopChannel, onBeforeRouteLeave, useLink, usePageChannel, useRoute, useRouter } from './chunk-4Y6NILT2.js';
 
 // src/guard/helpers/resolve.ts
@@ -987,7 +987,7 @@ var BackGuardManager = class {
     if (typeof config !== "function" || !getPlatform().isIOS) return;
     const value = config(this.deps.getCurrentRoute());
     if (value === "none" || value === "close") {
-      plus.webview.currentWebview()?.setStyle({ popGesture: value });
+      getPlus()?.webview.currentWebview()?.setStyle({ popGesture: value });
     }
   }
 };
@@ -1350,14 +1350,26 @@ var UniRouter = class {
   /**
    * 安装路由器到 Vue 应用实例
    *
-   * 注册全局属性 `$router` 和 `$route`，并通过 provide/inject 机制
-   * 使组件可以通过 `useRouter()` / `useRoute()` 访问路由器。
+   * 注册全局属性 `$Router` / `$Route`（uni-router 专属，始终可用），
+   * 并在 `$router` / `$route` 未被占用时兼容注册小写别名；
+   * 同时通过 provide/inject 机制使组件可通过 `useRouter()` / `useRoute()` 访问路由器。
    * 同时注入全局 mixin，在每个页面 onShow 时自动调用 syncRoute() 同步路由状态。
    *
    * @param app - Vue 应用实例
    */
   install(app) {
     app.provide(ROUTER_SYMBOL, this);
+    Object.defineProperty(app.config.globalProperties, "$Router", {
+      value: this,
+      writable: true,
+      enumerable: true,
+      configurable: true
+    });
+    Object.defineProperty(app.config.globalProperties, "$Route", {
+      enumerable: true,
+      configurable: true,
+      get: () => this.currentRoute
+    });
     if (!("$router" in app.config.globalProperties)) {
       app.config.globalProperties.$router = this;
     }

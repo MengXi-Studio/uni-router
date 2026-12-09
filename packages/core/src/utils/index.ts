@@ -1,5 +1,5 @@
-export { getPlatform } from './platform'
-export type { PlatformInfo } from './type'
+export { getPlatform, getPlus } from './platform'
+export type { PlatformInfo, PlusGlobal } from './type'
 export { generateRandomId, generateUniqueId } from './id'
 export { buildFullPath, parseQuery, normalizePath } from './path'
 export { warn, isObject, safeGetCurrentPages } from './general'

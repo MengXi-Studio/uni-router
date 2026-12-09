@@ -224,7 +224,7 @@ export function createApp() {
 ```
 
 ::: tip 安装时机
-`app.use(router)` 会触发 `install`，注册全局属性 `$router` / `$route`，并通过 `provide` 注入路由器实例，使 `useRouter()` / `useRoute()` 可用。同时标记路由器为就绪状态，所有等待中的 `isReady()` Promise 将被 resolve。
+`app.use(router)` 会触发 `install`，始终注册 uni-router 专属全局属性 `$Router` / `$Route`（小写 `$router` / `$route` 仅在未被占用时兼容注册），并通过 `provide` 注入路由器实例，使 `useRouter()` / `useRoute()` 可用。同时标记路由器为就绪状态，所有等待中的 `isReady()` Promise 将被 resolve。
 :::
 
 ### 在 Pinia store 中使用路由器
