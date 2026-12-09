@@ -50,11 +50,8 @@ export function useLink(options: UseLinkOptions): UseLinkReturn {
 	const isExactActive = computed(() => currentRoute.value.fullPath === route.value.fullPath)
 
 	async function navigate(): Promise<NavigationResult> {
-		if (options.relaunch) {
-			return router.relaunch(options.to)
-		} else if (options.replace) {
-			return router.replace(options.to)
-		}
+		if (options.relaunch) return router.relaunch(options.to)
+		if (options.replace) return router.replace(options.to)
 		return router.push(options.to)
 	}
 

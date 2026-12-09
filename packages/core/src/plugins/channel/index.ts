@@ -1,10 +1,10 @@
 import type { RouterPlugin, PluginContext } from '@/types/plugin'
-import type { RouteLocationRaw, EventChannel, EventListeners, RouterOptions } from '@/types'
+import type { EventChannel, EventListeners, RouterOptions } from '@/types'
 import { UniEventChannel, noopChannel } from './uni-event-channel'
 import { generateUniqueId } from '@/utils/id'
 import { NAV_ID_KEY } from '@/constants'
 import { registerChannel, destroyChannel, getOrCreateChannel } from './registry'
-import { injectQueryKey, extractQueryKey } from '@/utils/route'
+import { injectQueryKey, extractQueryKey, readLocationField } from '@/utils/route'
 import { useRouter, getReactiveRoute } from '@/composables'
 import { warn } from '@/utils/general'
 import { onUnmounted } from 'vue'
@@ -18,29 +18,6 @@ export { registerChannel, getRegisteredChannel, destroyChannel, hasChannel, getO
  * ChannelPlugin 插件数据键
  */
 const PLUGIN_DATA_KEY = 'channel'
-
-/**
- * 从原始路由位置中提取事件监听器
- */
-function extractEvents(location: RouteLocationRaw): EventListeners | undefined {
-	if (typeof location === 'string') return undefined
-	if (typeof location === 'object' && 'events' in location) return (location as { events?: EventListeners }).events
-	return undefined
-}
-
-/**
- * 将 navigationId 注入路由位置的 query 中
- */
-function enrichLocationWithNavId(location: RouteLocationRaw, navId: string): RouteLocationRaw {
-	return injectQueryKey(location, NAV_ID_KEY, navId)
-}
-
-/**
- * 从已注入 navId 的路由位置中提取 __nav_id
- */
-function extractNavId(location: RouteLocationRaw): string | undefined {
-	return extractQueryKey(location, NAV_ID_KEY)
-}
 
 /**
  * ChannelPlugin - 页面间通信通道插件
@@ -59,20 +36,17 @@ export const ChannelPlugin: RouterPlugin = {
 
 		// onEnrichLocation: useUniEventChannel 模式下生成 navId 并注入 query
 		if (useUniEventChannel) {
-			context.onEnrichLocation(location => {
-				const navId = generateUniqueId('nav-')
-				return enrichLocationWithNavId(location, navId)
-			})
+			context.onEnrichLocation(location => injectQueryKey(location, NAV_ID_KEY, generateUniqueId('nav-')))
 		}
 
 		// onAfterResolve: 提取 navId，创建 UniEventChannel，注册 events
 		context.onAfterResolve((enrichedLocation, pluginData) => {
 			if (!useUniEventChannel) return
 
-			const navId = extractNavId(enrichedLocation)
+			const navId = extractQueryKey(enrichedLocation, NAV_ID_KEY)
 			if (!navId) return
 
-			const events = extractEvents(enrichedLocation)
+			const events = readLocationField<EventListeners>(enrichedLocation, 'events')
 			const internalChannel = new UniEventChannel(navId)
 
 			// 注册调用方传入的 events 监听器到内置通道

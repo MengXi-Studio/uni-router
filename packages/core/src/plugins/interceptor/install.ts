@@ -1,5 +1,6 @@
-import type { Router, EventListeners } from '@/types'
+import type { Router } from '@/types'
 import { getPlatform } from '@/utils'
+import { warn } from '@/utils/general'
 import { INTERCEPTED_APIS } from '@/constants'
 import { parseUniUrl, extractAnimationFromArgs, buildLocation } from './helpers'
 
@@ -13,32 +14,14 @@ import { parseUniUrl, extractAnimationFromArgs, buildLocation } from './helpers'
  * - 路由器发起：标记放行，不重复执行守卫
  * - 外部直接调用：阻止原始调用，转由 router.push / replace / back 执行完整守卫链
  *
- * **switchTab 特殊处理（H5 平台）**：
- * 仅在 H5 平台下，TabBar 是由运行时管理的组件。若同步阻止（返回 false）uni.switchTab，
- * TabBar 组件的内部「切换中」状态无法被清除，导致后续点击失效。
- * 因此在 H5 平台下对 switchTab 采用「放行原始调用 + success 回调同步状态」的策略，
- * 而非阻止重定向。这意味着 H5 平台下外部 switchTab 调用不经过前置守卫，
- * 权限控制需在页面 onShow 生命周期中处理。
+ * **switchTab 特殊处理（仅 H5 平台）**：H5 的 TabBar 由运行时组件管理，若同步阻止（返回 false）uni.switchTab，
+ * TabBar 组件内部的「切换中」状态无法清除，导致后续点击失效。因此 H5 下对 switchTab 采用
+ * 「放行原始调用 + success 回调同步状态」策略，而非阻止重定向——这意味着 H5 下外部 switchTab 调用
+ * 不经过前置守卫，权限控制需在页面 onShow 生命周期中处理。
  *
- * 说明：App 平台（含 App-vue 和 App-nvue）的 TabBar 是原生组件，
- * 业务代码运行在 jscore/v8 逻辑层（非 webview），不存在 window/document 对象，
- * 行为与小程序一致，走完整的「阻止 + 转发」流程，守卫正常生效。
+ * 说明：App 平台（App-vue / App-nvue）的 TabBar 为原生组件，业务代码运行在 jscore/v8 逻辑层
+ * （无 window/document），行为与小程序一致，走完整的「阻止 + 转发」流程，守卫正常生效。
  */
-
-/**
- * 检测当前是否为 H5 平台
- *
- * 仅 H5 平台的业务代码运行在浏览器环境中，存在 window 和 document 对象；
- * 小程序平台和 App 平台（含 App-vue / App-nvue）的业务代码均运行在 jscore/v8 逻辑层，
- * 不存在 window/document，TabBar 为原生组件，行为与小程序一致。
- *
- * 在 H5 平台下阻止 uni.switchTab 会导致 TabBar 组件状态卡死，需特殊处理。
- *
- * @returns 当前为 H5 平台时返回 true
- */
-function isWebPlatform(): boolean {
-	return getPlatform().isH5
-}
 
 /**
  * 拦截器管理器
@@ -66,11 +49,9 @@ class InterceptorManager {
 	 * 检查当前调用是否由路由器内部发起，若是则消费计数并放行
 	 */
 	isRouterCall(): boolean {
-		if (this.routerCallCount > 0) {
-			this.routerCallCount--
-			return true
-		}
-		return false
+		if (this.routerCallCount === 0) return false
+		this.routerCallCount--
+		return true
 	}
 
 	/**
@@ -122,41 +103,29 @@ function handleInterceptedNavigation(api: string, args: Record<string, any>): fa
 	const router = activeManager?.getRouter()
 	if (!router) return false
 
+	// navigateBack 不涉及 URL，直接按 delta 转发
+	if (api === 'navigateBack') {
+		router.back(args.delta || 1, extractAnimationFromArgs(args))
+		return false
+	}
+
+	const { path, query } = parseUniUrl(args.url || '')
+	if (!path) return false
+
 	switch (api) {
-		case 'navigateTo': {
-			const { path, query } = parseUniUrl(args.url || '')
-			if (path) {
-				const events: EventListeners | undefined = args.events
-				router.push(buildLocation(path, query, extractAnimationFromArgs(args), events))
-			}
+		case 'navigateTo':
+			router.push(buildLocation(path, query, extractAnimationFromArgs(args), args.events))
 			break
-		}
-		case 'redirectTo': {
-			const { path, query } = parseUniUrl(args.url || '')
-			if (path) {
-				router.replace(buildLocation(path, query))
-			}
+		case 'redirectTo':
+			router.replace(buildLocation(path, query))
 			break
-		}
-		case 'switchTab': {
-			// 仅小程序平台走到此处（Web 平台已在 invoke 中通过 handleWebSwitchTab 放行）
-			const { path } = parseUniUrl(args.url || '')
-			if (path) {
-				router.push(path)
-			}
+		case 'switchTab':
+			// 仅小程序 / App 平台走到此处（H5 已在 invoke 中通过 handleWebSwitchTab 放行）
+			router.push(path)
 			break
-		}
-		case 'reLaunch': {
-			const { path, query } = parseUniUrl(args.url || '')
-			if (path) {
-				router.relaunch(buildLocation(path, query))
-			}
+		case 'reLaunch':
+			router.relaunch(buildLocation(path, query))
 			break
-		}
-		case 'navigateBack': {
-			router.back(args.delta || 1, extractAnimationFromArgs(args))
-			break
-		}
 	}
 
 	return false
@@ -165,12 +134,7 @@ function handleInterceptedNavigation(api: string, args: Record<string, any>): fa
 /**
  * 处理 H5 平台下被拦截的 switchTab 调用
  *
- * 在 H5 平台下，阻止 uni.switchTab 会导致 TabBar 组件内部状态卡死，
- * 后续点击失效。因此采用「放行原始调用 + success 回调同步状态」策略：
- * 不阻止原始 switchTab，而是在其 success 回调中调用 router.syncRoute() 同步路由状态。
- *
- * 注意：此策略下外部 switchTab 调用不经过前置守卫（beforeEach），
- * TabBar 页面的权限控制需在页面 onShow 生命周期中处理。
+ * 放行原始调用，并包装 success 回调以在切换完成后同步路由状态。详见模块头部说明。
  *
  * @param args - uni API 调用参数
  * @returns 原始 args（放行调用），success 回调已被包装以同步状态
@@ -194,24 +158,23 @@ function handleWebSwitchTab(args: Record<string, any>): Record<string, any> {
 /**
  * 安装 uni API 拦截器
  *
- * 拦截 navigateTo、redirectTo、switchTab、navigateBack 四个导航 API，
+ * 拦截 navigateTo、redirectTo、switchTab、reLaunch、navigateBack 五个导航 API，
  * 将外部直接调用重定向到路由器实例，确保路由守卫始终生效。
  *
- * **switchTab 特殊处理**：在 H5 平台下，switchTab 采用放行 + 同步策略，
- * 避免阻止原始调用导致 TabBar 组件状态卡死。详见 {@link handleWebSwitchTab}。
- * App 平台（App-vue / App-nvue）和小程序平台均走完整的拦截 + 转发流程。
+ * **switchTab 特殊处理**：H5 平台采用放行 + 同步策略，避免阻止原始调用导致 TabBar 组件状态卡死，
+ * 详见 {@link handleWebSwitchTab}；App 平台与小程序平台均走完整的拦截 + 转发流程。
  *
  * @param router - 路由器实例
  */
 export function installInterceptors(router: Router): void {
 	if (typeof uni.addInterceptor !== 'function') {
-		console.warn('[uni-router] uni.addInterceptor is not available, interceptUniApi option will be ignored')
+		warn('uni.addInterceptor is not available, interceptUniApi option will be ignored')
 		return
 	}
 
 	// 如果已有活跃管理器，先清理并警告
 	if (activeManager) {
-		console.warn('[uni-router] Another router instance has already installed interceptors. Replacing with the new instance. Only one router instance with interceptUniApi is supported.')
+		warn('Another router instance has already installed interceptors. Replacing with the new instance. Only one router instance with interceptUniApi is supported.')
 		removeInterceptors()
 	}
 
@@ -227,7 +190,7 @@ export function installInterceptors(router: Router): void {
 
 				// H5 平台下 switchTab 特殊处理：放行原始调用，在 success 中同步状态
 				// 阻止 switchTab 会导致 H5 TabBar 组件状态卡死，后续点击失效
-				if (api === 'switchTab' && isWebPlatform()) {
+				if (api === 'switchTab' && getPlatform().isH5) {
 					return handleWebSwitchTab(args)
 				}
 

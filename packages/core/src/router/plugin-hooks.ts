@@ -4,6 +4,17 @@ import { warn } from '@/utils/general'
 import type { PluginHookDeps, EnrichLocationHook, AfterResolveHook, PrepareNavigationHook, CompleteNavigationHook, NavigationAbortHook, RouteSyncHook, AppInstallHook } from './type'
 
 /**
+ * 创建 hook 注册函数：把插件传入的 hook 推入指定队列
+ * @param hooks - 目标 hook 队列
+ * @returns 可直接作为 PluginContext 上 onXxx 方法的注册函数
+ */
+function registrar<T>(hooks: T[]): (hook: T) => void {
+	return hook => {
+		hooks.push(hook)
+	}
+}
+
+/**
  * 插件 hook 管理器
  *
  * 负责插件安装、PluginContext 构建、hook 注册与各导航阶段的 hook 调度，
@@ -26,28 +37,15 @@ export class PluginHookManager {
 	 */
 	install(plugins: RouterPlugin[], options: RouterOptions): void {
 		const deps = this.deps
+		// 各 onXxx 注册函数只是把 hook 推入对应队列，行为收敛到同一个注册器
 		const context: PluginContext = {
-			onEnrichLocation: hook => {
-				this.enrichLocationHooks.push(hook)
-			},
-			onAfterResolve: hook => {
-				this.afterResolveHooks.push(hook)
-			},
-			onPrepareNavigation: hook => {
-				this.prepareNavigationHooks.push(hook)
-			},
-			onCompleteNavigation: hook => {
-				this.completeNavigationHooks.push(hook)
-			},
-			onNavigationAbort: hook => {
-				this.navigationAbortHooks.push(hook)
-			},
-			onRouteSync: hook => {
-				this.routeSyncHooks.push(hook)
-			},
-			onAppInstall: hook => {
-				this.appInstallHooks.push(hook)
-			},
+			onEnrichLocation: registrar(this.enrichLocationHooks),
+			onAfterResolve: registrar(this.afterResolveHooks),
+			onPrepareNavigation: registrar(this.prepareNavigationHooks),
+			onCompleteNavigation: registrar(this.completeNavigationHooks),
+			onNavigationAbort: registrar(this.navigationAbortHooks),
+			onRouteSync: registrar(this.routeSyncHooks),
+			onAppInstall: registrar(this.appInstallHooks),
 			get currentRoute() {
 				return deps.getCurrentRoute()
 			},
@@ -58,7 +56,7 @@ export class PluginHookManager {
 			get paramsManager() {
 				return deps.paramsManager
 			},
-			hasPlugin: name => this.installedPlugins.has(name)
+			hasPlugin: name => this.hasPlugin(name)
 		}
 
 		for (const plugin of plugins) {

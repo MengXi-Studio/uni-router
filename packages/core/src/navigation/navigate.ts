@@ -1,9 +1,24 @@
-import type { NavigationAnimation, EventChannel } from '@/types/route'
+import type { NavigationAnimation, EventChannel, EventListeners } from '@/types/route'
 import { warn } from '@/utils/general'
 import { getPlatform } from '@/utils'
 import { animatePageExit } from '@/plugins/animation/h5'
 import type { UniNavigationOptions } from './type'
 import { uniNavigateTo, uniSwitchTab, uniRedirectTo, uniNavigateBack, uniReLaunch, hasQueryParams } from './helpers'
+
+/**
+ * 输出 uni.switchTab 不支持项（query / animation / events）的忽略提示
+ *
+ * switchTab 不接收额外参数，导航前统一提示，避免调用方误以为参数生效。
+ *
+ * @param query - 查询参数
+ * @param animation - 导航动画
+ * @param events - 页面间通信事件监听器
+ */
+function warnSwitchTabUnsupported(query: Record<string, string> | undefined, animation: NavigationAnimation | undefined, events?: EventListeners): void {
+	if (hasQueryParams(query)) warn('uni.switchTab does not support query parameters. They will be ignored.')
+	if (animation) warn('uni.switchTab does not support animation parameters. The animation option will be ignored.')
+	if (events) warn('uni.switchTab does not support events. The events option will be ignored.')
+}
 
 /**
  * 导航到指定页面，自动根据 meta.isTab 选择 navigateTo 或 switchTab
@@ -15,15 +30,7 @@ export function navigateTo(options: UniNavigationOptions): Promise<EventChannel 
 	const { path, meta, query, animation, events } = options
 	// 生效动画已由 router 层计算（meta.animation 需 AnimationPlugin，未注册时不注入），此处直接用动画参数
 	if (meta.isTab) {
-		if (hasQueryParams(query)) {
-			warn('uni.switchTab does not support query parameters. They will be ignored.')
-		}
-		if (animation) {
-			warn('uni.switchTab does not support animation parameters. The animation option will be ignored.')
-		}
-		if (events) {
-			warn('uni.switchTab does not support events. The events option will be ignored.')
-		}
+		warnSwitchTabUnsupported(query, animation, events)
 		return uniSwitchTab(path).then(() => undefined)
 	}
 	return uniNavigateTo(path, query, animation, events)
@@ -38,12 +45,7 @@ export function replaceTo(options: UniNavigationOptions): Promise<void> {
 	const { path, meta, query, animation } = options
 	if (meta.isTab) {
 		warn('router.replace() to a tab page will close all non-tab pages instead of replacing the current page only')
-		if (hasQueryParams(query)) {
-			warn('uni.switchTab does not support query parameters. They will be ignored.')
-		}
-		if (animation) {
-			warn('uni.switchTab does not support animation parameters. The animation option will be ignored.')
-		}
+		warnSwitchTabUnsupported(query, animation)
 		return uniSwitchTab(path)
 	}
 	if (animation) {
@@ -73,12 +75,7 @@ export async function goBack(delta: number = 1, animation?: NavigationAnimation)
 export function relaunchTo(options: UniNavigationOptions): Promise<void> {
 	const { path, meta, query, animation } = options
 	if (meta.isTab) {
-		if (hasQueryParams(query)) {
-			warn('uni.switchTab does not support query parameters. They will be ignored.')
-		}
-		if (animation) {
-			warn('uni.switchTab does not support animation parameters. The animation option will be ignored.')
-		}
+		warnSwitchTabUnsupported(query, animation)
 		return uniSwitchTab(path)
 	}
 	if (animation) {

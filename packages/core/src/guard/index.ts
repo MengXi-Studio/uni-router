@@ -1,5 +1,6 @@
 import type { NavigationGuard, PostNavigationGuard, RouteConfig, RouteLocation, BackGuard } from '@/types'
 import { DEFAULT_GUARD_TIMEOUT } from '@/constants'
+import { addWithCleanup } from '@/utils'
 import type { NavigationFailure } from '@/types/error'
 import type { GuardResult, GuardManager } from './type'
 import { runGuardQueue } from './helpers'
@@ -22,11 +23,7 @@ export function createGuardManager(guardTimeout: number = DEFAULT_GUARD_TIMEOUT)
 	 * @returns 用于移除此守卫的函数
 	 */
 	function beforeEach(guard: NavigationGuard): () => void {
-		beforeGuards.push(guard)
-		return () => {
-			const index = beforeGuards.indexOf(guard)
-			if (index > -1) beforeGuards.splice(index, 1)
-		}
+		return addWithCleanup(beforeGuards, guard)
 	}
 
 	/**
@@ -35,11 +32,7 @@ export function createGuardManager(guardTimeout: number = DEFAULT_GUARD_TIMEOUT)
 	 * @returns 用于移除此守卫的函数
 	 */
 	function beforeResolve(guard: NavigationGuard): () => void {
-		beforeResolveGuards.push(guard)
-		return () => {
-			const index = beforeResolveGuards.indexOf(guard)
-			if (index > -1) beforeResolveGuards.splice(index, 1)
-		}
+		return addWithCleanup(beforeResolveGuards, guard)
 	}
 
 	/**
@@ -48,11 +41,7 @@ export function createGuardManager(guardTimeout: number = DEFAULT_GUARD_TIMEOUT)
 	 * @returns 用于移除此钩子的函数
 	 */
 	function afterEach(guard: PostNavigationGuard): () => void {
-		afterGuards.push(guard)
-		return () => {
-			const index = afterGuards.indexOf(guard)
-			if (index > -1) afterGuards.splice(index, 1)
-		}
+		return addWithCleanup(afterGuards, guard)
 	}
 
 	/**
@@ -109,11 +98,7 @@ export function createGuardManager(guardTimeout: number = DEFAULT_GUARD_TIMEOUT)
 	 * @returns 用于移除此守卫的函数
 	 */
 	function onBeforeBack(guard: BackGuard): () => void {
-		beforeBackGuards.push(guard)
-		return () => {
-			const index = beforeBackGuards.indexOf(guard)
-			if (index > -1) beforeBackGuards.splice(index, 1)
-		}
+		return addWithCleanup(beforeBackGuards, guard)
 	}
 
 	/**

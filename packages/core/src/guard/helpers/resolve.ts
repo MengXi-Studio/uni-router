@@ -25,7 +25,7 @@ export function resolveGuardReturn(value: NavigationGuardReturn): GuardResult {
 	if (value instanceof Error) {
 		return { type: 'abort', code: RouterErrorCode.NAVIGATION_CANCELLED }
 	}
-	if (value === true || value === undefined || value === null || value === void 0) {
+	if (value === true || value === undefined || value === null) {
 		return { type: 'next' }
 	}
 	// NavigationRedirect：重定向并指定导航方式

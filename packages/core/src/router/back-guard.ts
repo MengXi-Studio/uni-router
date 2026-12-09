@@ -95,11 +95,19 @@ export class BackGuardManager {
 		this.h5ReturnTarget = targetPath ?? null
 		if (this.h5Timer) clearTimeout(this.h5Timer)
 		// 兜底复位：即使未到达目标页，时间窗口结束也自动清除标记，避免永久残留
-		this.h5Timer = setTimeout(() => {
-			this.h5ReturningBack = false
-			this.h5ReturnTarget = null
+		this.h5Timer = setTimeout(() => this.clearH5Returning(), 500)
+	}
+
+	/**
+	 * 清除 H5 返回进行中标记与兜底定时器
+	 */
+	private clearH5Returning(): void {
+		this.h5ReturningBack = false
+		this.h5ReturnTarget = null
+		if (this.h5Timer) {
+			clearTimeout(this.h5Timer)
 			this.h5Timer = null
-		}, 500)
+		}
 	}
 
 	/**
@@ -170,14 +178,7 @@ export class BackGuardManager {
 		// 否则由时间窗口兜底复位。防止自身导航被误判为外部后退。
 		if (this.h5ReturningBack) {
 			this.h5BackUrl = location.href
-			if (this.h5ReturnTarget && getHashPath(location.hash) === this.h5ReturnTarget) {
-				this.h5ReturningBack = false
-				this.h5ReturnTarget = null
-				if (this.h5Timer) {
-					clearTimeout(this.h5Timer)
-					this.h5Timer = null
-				}
-			}
+			if (this.h5ReturnTarget && getHashPath(location.hash) === this.h5ReturnTarget) this.clearH5Returning()
 			return
 		}
 
