@@ -20,6 +20,8 @@ export interface RouteSync {
 	syncRoute(): void
 	/** 根据 uni-app 实际页面栈同步 currentRoute 状态（强制同步，不做去重） */
 	syncCurrentRoute(): void
+	/** 根据指定路径与 query 同步 currentRoute 状态（用于页面栈尚未初始化时的冷启动） */
+	syncFromLocation(path: string, query: Record<string, string>): void
 }
 
 /**

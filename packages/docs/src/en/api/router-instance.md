@@ -34,7 +34,7 @@ push(location: RouteLocationRaw): Promise<NavigationResult>
 
 - Regular page → `uni.navigateTo`
 - TabBar page (`meta.isTab: true`) → `uni.switchTab`
-- Duplicate navigation (same path, name, and query) throws `NAVIGATION_DUPLICATED`
+- Duplicate navigation (same path, name, query **and** `params`) throws `NAVIGATION_DUPLICATED`. Internal fields starting with `__` in the query or `params` (such as `__nav_id` / `__navId`) are generated during navigation or written after a successful one, and are ignored in the comparison
 - Returns `NavigationResult` (extends `RouteLocation`), includes optional `eventChannel` for page communication
 
 ```ts
@@ -147,7 +147,7 @@ Go back to the previous page or multiple pages. This is the only "back" operatio
 back(delta?: number, options?: { animation: NavigationAnimation }): Promise<RouteLocation>
 ```
 
-- **delta**: Number of pages to go back, defaults to `1`
+- **delta**: Number of pages to go back, defaults to `1`; must be a positive integer, otherwise a `NavigationFailure` (`NAVIGATION_CANCELLED`) is thrown
 - **options**: Additional options
   - `options.animation`: Navigation animation, overrides `meta.animation`. Native window animation on App, CSS transition on H5 back; falls back to the target page's `meta.animation` when not specified
 - Executes `beforeEach` → `beforeResolve` guard chain; guards can abort or redirect the back operation

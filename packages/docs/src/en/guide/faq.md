@@ -303,7 +303,7 @@ await router.push({ name: 'about' }) // Throws NavigationFailure
 
 ### Cause
 
-`push` to the same location (path + name + query match) throws `NAVIGATION_DUPLICATED` error to prevent meaningless duplicate stacking.
+`push` to the same location (path + name + query + params match) throws `NAVIGATION_DUPLICATED` error to prevent meaningless duplicate stacking. Internal `params` fields starting with `__` (such as `__navId`) are ignored, so passing different `params` for the same page opens a new page normally.
 
 ### Solution
 

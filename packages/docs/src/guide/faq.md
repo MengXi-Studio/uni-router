@@ -300,7 +300,7 @@ await router.push({ name: 'about' }) // 抛出 NavigationFailure
 
 ### 原因
 
-`push` 到相同位置（path + name + query 一致）会抛出 `NAVIGATION_DUPLICATED` 错误，防止无意义的重复入栈。
+`push` 到相同位置（path + name + query + params 一致）会抛出 `NAVIGATION_DUPLICATED` 错误，防止无意义的重复入栈。`params` 中 `__` 开头的内部字段（如 `__navId`）不参与比较，因此为同一页面传入不同 `params` 会正常打开新页面。
 
 ### 解决方案
 

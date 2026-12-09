@@ -60,13 +60,23 @@ console.log(result.eventChannel) // EventChannel instance (push only)
 
 ### Duplicate Navigation Detection
 
-`push` checks if the target is exactly the same as the current position (path, name, query all match), and throws `NAVIGATION_DUPLICATED` when they match:
+`push` checks if the target is exactly the same as the current position (path, name, query and `params` all match), and throws `NAVIGATION_DUPLICATED` when they match:
 
 ```ts
 // Currently at /pages/about/about?id=1
 await router.push({ name: 'about', query: { id: '1' } })
 // → Throws NavigationFailure (NAVIGATION_DUPLICATED)
 ```
+
+The same page with different `params` is **not** a duplicate and opens a new page:
+
+```ts
+// Currently on the detail page with params { id: 1 }
+await router.push({ path: '/pages/detail/detail', params: { id: 2 } })
+// → Navigates to the new detail page
+```
+
+Internal fields starting with `__` in the query or `params` (`__nav_id`, `__navId`, etc.) are generated during navigation or written after a successful one, and are ignored.
 
 ::: warning Only push Checks Duplicates
 `replace` / `relaunch` / `back` **don't check duplicates**. This is because `replace` is often used to refresh the current page, `relaunch` to reset to the current page (like returning home after logout), and `back` may return to a page that's the same as current.

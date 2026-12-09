@@ -1,5 +1,5 @@
 import type { ParamObject } from '@/types/route'
-import { warn } from '@/utils/general'
+import { warn, safeGetCurrentPages } from '@/utils/general'
 import { generateRandomId } from '@/utils/id'
 import { PARAMS_STORAGE_PREFIX } from '@/constants'
 import type { ParamsManager } from './type'
@@ -133,6 +133,10 @@ export function createParamsManager(defaultPersistent: boolean): ParamsManager {
 	}
 
 	function cleanupStale(): void {
+		// 页面栈为空时无从判断 params 是否失效（如 H5 冷启动首帧），
+		// 直接清理会把当前 URL 仍在使用的持久化 params 误删
+		if (safeGetCurrentPages().length === 0) return
+
 		// 清理内存中已不在页面栈的 params
 		for (const key of memoryMap.keys()) {
 			if (!isPageInStack(key)) {

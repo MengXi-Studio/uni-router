@@ -234,11 +234,18 @@ router.back(10) // Current stack only has 3 levels
 
 ### NAVIGATION_DUPLICATED
 
-`push` to the page already on (path, name, and query all identical):
+`push` to the page already on (path, name, query **and** `params` all identical):
 
 ```ts
 // Currently on /pages/about/about
 await router.push({ name: 'about' }) // Throws NAVIGATION_DUPLICATED
+```
+
+Internal fields starting with `__` in the query or `params` (`__nav_id`, `__navId`, etc.) are ignored, so pushing the same page with different `params` is not a duplicate navigation and opens a new page:
+
+```ts
+// Currently on /pages/detail/detail with params { id: 1 }
+await router.push({ path: '/pages/detail/detail', params: { id: 2 } }) // Navigates normally
 ```
 
 ::: tip Only push checks duplicates

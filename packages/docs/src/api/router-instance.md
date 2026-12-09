@@ -34,7 +34,7 @@ push(location: RouteLocationRaw): Promise<NavigationResult>
 
 - 普通页面 → `uni.navigateTo`
 - TabBar 页面（`meta.isTab: true`）→ `uni.switchTab`
-- 重复导航（路径、名称、查询参数均相同）时抛出 `NAVIGATION_DUPLICATED`
+- 重复导航（路径、名称、查询参数与 `params` 均相同）时抛出 `NAVIGATION_DUPLICATED`。query 与 `params` 中 `__` 开头的内部字段（如 `__nav_id`、`__navId`）由路由在导航时生成或导航成功后写入，不参与比较
 - 返回 `NavigationResult`（继承自 `RouteLocation`），包含可选的 `eventChannel` 用于页面间通信
 
 ```ts
@@ -147,7 +147,7 @@ await router.relaunch({ path: 'pages/login/login', query: { redirect: '/about' }
 back(delta?: number, options?: { animation: NavigationAnimation }): Promise<RouteLocation>
 ```
 
-- **delta**: 返回的页面数，默认为 `1`
+- **delta**: 返回的页面数，默认为 `1`；必须为正整数，非法值抛出 `NavigationFailure`（`NAVIGATION_CANCELLED`）
 - **options**: 额外选项
   - `options.animation`: 导航动画，覆盖 `meta.animation`。App 端为原生窗口动画，H5 端返回时通过 CSS 过渡实现；未指定时使用目标页面的 `meta.animation`
 - 执行 `beforeEach` → `beforeResolve` 守卫链，守卫可中止或重定向返回操作

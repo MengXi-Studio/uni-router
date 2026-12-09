@@ -7,12 +7,12 @@ import { NavigationFailure, RouterError, isUniApiError } from '@/errors'
 import { createGuardManager, type GuardManager, type GuardResult } from '@/guard'
 import { navigateTo, replaceTo, relaunchTo, goBack } from '@/navigation'
 import type { UniNavigationOptions } from '@/navigation'
-import { getPageStackLength, getCurrentPagePath, getCurrentPageQuery } from '@/navigation/context'
+import { getPageStackLength } from '@/navigation/context'
 import { createRouteState } from '@/state'
 import { createRouteMatcher, type RouteMatcher } from '@/matcher'
 import { createParamsManager } from '@/plugins/params/params-manager'
 import type { ParamsManager } from '@/plugins/params/type'
-import { addWithCleanup, buildFullPath, createRouteLocation, getPlatform } from '@/utils'
+import { addWithCleanup, buildFullPath, createRouteLocation, getH5LocationPath, getH5LocationQuery, getPlatform } from '@/utils'
 import { isSameRouteLocation } from './location'
 import { createRouteSync } from './sync'
 import { PluginHookManager } from './plugin-hooks'
@@ -35,7 +35,8 @@ class UniRouter implements Router {
 	private matcher: RouteMatcher
 	private routeSync!: RouteSync
 	private errorHandlers: RouterOnError[] = []
-	private pendingNavigation: Promise<NavigationResult | RouteLocation | void> | null = null
+	/** 导航串行队列：所有导航任务按调用顺序依次执行 */
+	private navigationQueue: Promise<unknown> = Promise.resolve()
 	private pluginHooks: PluginHookManager
 	private backGuard: BackGuardManager
 
@@ -76,9 +77,8 @@ class UniRouter implements Router {
 			onNavigationFailure: (failure, to, from) => this.triggerErrorHandlers(failure, to, from)
 		})
 
-		// 路由器初始化时清理所有残留 params（上次运行可能残留 storage 数据）
-		this.paramsManager.cleanupAll()
-
+		// 不在此处 cleanupAll：H5 刷新后当前 URL 的 __params_key 仍需从 storage 还原。
+		// 失效 params 由 routeSync 的 cleanupStale 与 peek 的惰性读取负责清理。
 		this.initRoute()
 	}
 
@@ -104,7 +104,7 @@ class UniRouter implements Router {
 	 * @throws {NavigationFailure} 导航被守卫中止、重复或 API 调用失败时抛出
 	 */
 	push(location: RouteLocationRaw): Promise<NavigationResult> {
-		return this.performNavigation(location, 'push')
+		return this.enqueueNavigation(() => this.performNavigation(location, 'push'))
 	}
 
 	/**
@@ -118,7 +118,7 @@ class UniRouter implements Router {
 	 * @throws {NavigationFailure} 导航被守卫中止或 API 调用失败时抛出
 	 */
 	replace(location: RouteLocationRaw): Promise<NavigationResult> {
-		return this.performNavigation(location, 'replace')
+		return this.enqueueNavigation(() => this.performNavigation(location, 'replace'))
 	}
 
 	/**
@@ -133,7 +133,7 @@ class UniRouter implements Router {
 	 * @throws {NavigationFailure} 导航被守卫中止或 API 调用失败时抛出
 	 */
 	relaunch(location: RouteLocationRaw): Promise<NavigationResult> {
-		return this.performNavigation(location, 'relaunch')
+		return this.enqueueNavigation(() => this.performNavigation(location, 'relaunch'))
 	}
 
 	/**
@@ -142,23 +142,38 @@ class UniRouter implements Router {
 	 * 对应 uni.navigateBack。执行完整的导航守卫链（beforeEach → beforeResolve），
 	 * 守卫可中止或重定向返回操作。
 	 *
-	 * 注意：物理返回键和浏览器后退不经过路由器，无法被守卫拦截。
-	 * 对于原生返回，需依赖 syncRoute() + afterEach 做事后处理。
+	 * App 物理返回键 / 导航栏返回与 H5 浏览器后退由 onBeforeBack 守卫链接入，
+	 * 小程序原生返回不经过路由器，只能依赖 syncRoute() + afterEach 做事后处理。
 	 *
-	 * @param delta - 返回的页面数，默认为 1
+	 * @param delta - 返回的页面数，默认为 1（必须为正整数）
 	 * @param options - 额外选项（AnimationPlugin 通过模块增强添加 animation 字段）
 	 * @throws {NavigationFailure} 导航被守卫中止或 API 调用失败时抛出
 	 */
 	async back(delta: number = 1, options?: Record<string, any>): Promise<RouteLocation> {
-		// 等待前一次导航完成（无论成功或失败），避免并发导航
-		await this.waitPendingNavigation()
+		return this.enqueueNavigation(() => this.executeBack(delta, options))
+	}
 
+	/**
+	 * 执行返回操作（已进入导航队列）
+	 *
+	 * @param delta - 返回的页面数
+	 * @param options - 额外选项
+	 * @returns 返回到的目标路由位置
+	 */
+	private async executeBack(delta: number, options?: Record<string, any>): Promise<RouteLocation> {
 		// 检查用户是否使用了动画但未安装 AnimationPlugin
 		if (options && 'animation' in options && !this.pluginHooks.hasPlugin('animation')) {
 			throw new RouterError(RouterErrorCode.PLUGIN_REQUIRED, 'AnimationPlugin is required to use animation in back(). Add AnimationPlugin to createRouter({ plugins: [AnimationPlugin] }).')
 		}
 
 		const from = this.routeState.getCurrentRoute()
+
+		// 校验返回层数，避免非法值访问越界页面
+		if (!Number.isInteger(delta) || delta < 1) {
+			const failure = new NavigationFailure(from, from, RouterErrorCode.NAVIGATION_CANCELLED, 'Cannot go back: delta must be a positive integer')
+			this.triggerErrorHandlers(failure, from, from)
+			return Promise.reject(failure)
+		}
 
 		// 计算目标页面
 		const pages = getCurrentPages()
@@ -498,24 +513,45 @@ class UniRouter implements Router {
 	}
 
 	/**
-	 * 根据当前页面栈初始化路由状态
+	 * 初始化路由状态
+	 *
+	 * 页面栈可用时从页面栈同步；H5 冷启动页面栈可能尚未建立，
+	 * 此时从当前 URL 还原 path/query，并执行 routeSync hooks 恢复 params。
 	 */
 	private initRoute(): void {
-		if (getPageStackLength() === 0) {
-			this.routeState.initCurrentRoute('/', {}, {})
+		if (getPageStackLength() > 0) {
+			this.routeSync.syncCurrentRoute()
 			return
 		}
-		const currentPath = getCurrentPagePath()
-		const config = this.matcher.getRouteConfig(currentPath)
 
-		this.routeState.initCurrentRoute(currentPath, config?.meta ?? {}, getCurrentPageQuery())
+		if (getPlatform().isH5) {
+			const path = getH5LocationPath()
+			const query = getH5LocationQuery()
+			if (path !== '/' || Object.keys(query).length > 0) {
+				this.routeSync.syncFromLocation(path, query)
+				return
+			}
+		}
+
+		this.routeState.initCurrentRoute('/', {}, {})
 	}
 
 	/**
-	 * 等待前一次导航结束（无论成功或失败），避免并发导航
+	 * 将导航任务追加到串行队列
+	 *
+	 * 所有导航（push / replace / relaunch / back）都通过同一队列执行，
+	 * 避免守卫链与页面栈操作并发。任务失败不会中断后续队列。
+	 *
+	 * @param task - 待执行的导航任务
+	 * @returns 当前导航任务的 Promise
 	 */
-	private async waitPendingNavigation(): Promise<void> {
-		if (this.pendingNavigation) await this.pendingNavigation.catch(() => {})
+	private enqueueNavigation<T>(task: () => Promise<T>): Promise<T> {
+		const run = this.navigationQueue.then(task, task)
+		this.navigationQueue = run.then(
+			() => undefined,
+			() => undefined
+		)
+		return run
 	}
 
 	/**
@@ -546,9 +582,6 @@ class UniRouter implements Router {
 	 * @throws {NavigationFailure} 导航失败时抛出
 	 */
 	private async performNavigation(location: RouteLocationRaw, mode: 'push' | 'replace' | 'relaunch'): Promise<NavigationResult> {
-		// 等待前一次导航完成
-		await this.waitPendingNavigation()
-
 		// 检查用户是否使用了插件功能但未安装对应插件
 		this.requirePluginForLocation(location)
 
@@ -572,16 +605,7 @@ class UniRouter implements Router {
 			return Promise.reject(failure)
 		}
 
-		const navigationPromise = this.executeNavigation(to, from, mode, 0, pluginData)
-		this.pendingNavigation = navigationPromise
-
-		try {
-			return await navigationPromise
-		} finally {
-			if (this.pendingNavigation === navigationPromise) {
-				this.pendingNavigation = null
-			}
-		}
+		return this.executeNavigation(to, from, mode, 0, pluginData)
 	}
 
 	/**

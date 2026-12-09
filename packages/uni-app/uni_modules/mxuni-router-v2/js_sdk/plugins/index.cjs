@@ -42,36 +42,40 @@ function normalizePath(path) {
 }
 
 // src/utils/route.ts
-function injectQueryKey(location, key, value) {
-  if (typeof location === "string") {
-    const queryIndex = location.indexOf("?");
+function injectQueryKey(location2, key, value) {
+  if (typeof location2 === "string") {
+    const queryIndex = location2.indexOf("?");
     if (queryIndex === -1) {
-      return { path: location, query: { [key]: value } };
+      return { path: location2, query: { [key]: value } };
     }
-    const path = location.slice(0, queryIndex);
-    const existingQuery = parseQuery(location.slice(queryIndex + 1));
+    const path = location2.slice(0, queryIndex);
+    const existingQuery = parseQuery(location2.slice(queryIndex + 1));
     return { path, query: { ...existingQuery, [key]: value } };
   }
-  if ("path" in location) {
-    const pathLoc = location;
+  if ("path" in location2) {
+    const pathLoc = location2;
     return {
       ...pathLoc,
       query: { ...pathLoc.query, [key]: value }
     };
   }
-  if ("name" in location) {
-    const namedLoc = location;
+  if ("name" in location2) {
+    const namedLoc = location2;
     return {
       ...namedLoc,
       query: { ...namedLoc.query, [key]: value }
     };
   }
-  return location;
+  return location2;
 }
-function extractQueryKey(location, key) {
-  if (typeof location === "string") return void 0;
-  if (typeof location === "object" && "query" in location) {
-    const query = location.query;
+function readLocationField(location2, key) {
+  if (typeof location2 === "string") return void 0;
+  return location2[key];
+}
+function extractQueryKey(location2, key) {
+  if (typeof location2 === "string") return void 0;
+  if (typeof location2 === "object" && "query" in location2) {
+    const query = location2.query;
     return query?.[key];
   }
   return void 0;
@@ -92,18 +96,13 @@ function generateUniqueId(prefix) {
 
 // src/plugins/params/index.ts
 var PLUGIN_DATA_KEY = "params";
-function enrichLocationWithParams(location, paramsManager) {
-  if (typeof location === "string") return location;
-  const loc = location;
-  const hasParams = "params" in loc && loc.params;
-  if (!hasParams || Object.keys(loc.params).length === 0) return location;
-  const params = loc.params;
+function enrichLocationWithParams(location2, paramsManager) {
+  if (typeof location2 === "string") return location2;
+  const loc = location2;
+  if (!loc.params || Object.keys(loc.params).length === 0) return location2;
   const persistent = "persistent" in loc ? loc.persistent : void 0;
-  const key = paramsManager.set(params, persistent);
-  return injectQueryKey(location, PARAMS_KEY, key);
-}
-function extractParamsKey(location) {
-  return extractQueryKey(location, PARAMS_KEY);
+  const key = paramsManager.set(loc.params, persistent);
+  return injectQueryKey(location2, PARAMS_KEY, key);
 }
 var ParamsPlugin = {
   name: "params",
@@ -113,11 +112,9 @@ var ParamsPlugin = {
     if (persistent) {
       paramsManager.setDefaultPersistent(persistent);
     }
-    context.onEnrichLocation((location) => {
-      return enrichLocationWithParams(location, paramsManager);
-    });
+    context.onEnrichLocation((location2) => enrichLocationWithParams(location2, paramsManager));
     context.onAfterResolve((enrichedLocation, pluginData) => {
-      const paramsKey = extractParamsKey(enrichedLocation);
+      const paramsKey = extractQueryKey(enrichedLocation, PARAMS_KEY);
       if (paramsKey) {
         pluginData[PLUGIN_DATA_KEY] = { paramsKey };
       }
@@ -128,31 +125,27 @@ var ParamsPlugin = {
         ctx.query[PARAMS_KEY] = data.paramsKey;
       }
     });
+    context.onNavigationAbort((pluginData) => {
+      const data = pluginData[PLUGIN_DATA_KEY];
+      if (data?.paramsKey) paramsManager.remove(decodeURIComponent(data.paramsKey));
+    });
     context.onRouteSync((query, params) => {
       const paramsKey = query[PARAMS_KEY];
-      if (paramsKey) {
-        const resolved = paramsManager.peek(decodeURIComponent(paramsKey));
-        if (resolved) {
-          Object.assign(params, resolved);
-        }
-        delete query[PARAMS_KEY];
-      }
+      if (!paramsKey) return;
+      const resolved = paramsManager.peek(decodeURIComponent(paramsKey));
+      if (resolved) Object.assign(params, resolved);
+      delete query[PARAMS_KEY];
     });
   }
 };
 
 // src/plugins/animation/index.ts
 var PLUGIN_DATA_KEY2 = "animation";
-function extractAnimation(location) {
-  if (typeof location === "string") return void 0;
-  if (typeof location === "object" && "animation" in location) return location.animation;
-  return void 0;
-}
 var AnimationPlugin = {
   name: "animation",
   install(context, _options) {
     context.onAfterResolve((enrichedLocation, pluginData) => {
-      const animation = extractAnimation(enrichedLocation);
+      const animation = readLocationField(enrichedLocation, "animation");
       if (animation) {
         pluginData[PLUGIN_DATA_KEY2] = { animation };
       }
@@ -170,6 +163,14 @@ var AnimationPlugin = {
 function wrapEventName(navId, event) {
   return `${NAV_EVENT_PREFIX}:${navId}:${event}`;
 }
+function trackListener(listeners, event, callback) {
+  let set = listeners.get(event);
+  if (!set) {
+    set = /* @__PURE__ */ new Set();
+    listeners.set(event, set);
+  }
+  set.add(callback);
+}
 var UniEventChannel = class {
   constructor(navId) {
     __publicField(this, "navId");
@@ -183,12 +184,7 @@ var UniEventChannel = class {
   on(event, callback) {
     if (this.destroyed) return this;
     const name = wrapEventName(this.navId, event);
-    let set = this.listeners.get(event);
-    if (!set) {
-      set = /* @__PURE__ */ new Set();
-      this.listeners.set(event, set);
-    }
-    set.add(callback);
+    trackListener(this.listeners, event, callback);
     uni.$on(name, callback);
     const pending = this.pendingEvents.get(event);
     if (pending) {
@@ -203,12 +199,7 @@ var UniEventChannel = class {
       this.listeners.get(event)?.delete(wrapper);
       callback(...args);
     };
-    let set = this.listeners.get(event);
-    if (!set) {
-      set = /* @__PURE__ */ new Set();
-      this.listeners.set(event, set);
-    }
-    set.add(wrapper);
+    trackListener(this.listeners, event, wrapper);
     uni.$once(name, wrapper);
     const pending = this.pendingEvents.get(event);
     if (pending) {
@@ -318,9 +309,9 @@ function useRouter() {
 }
 var reactiveRouteMap = /* @__PURE__ */ new WeakMap();
 function getReactiveRoute(router) {
-  let routeRef = reactiveRouteMap.get(router);
-  if (routeRef) return routeRef;
-  routeRef = vue.ref(router.currentRoute);
+  const existing = reactiveRouteMap.get(router);
+  if (existing) return existing;
+  const routeRef = vue.ref(router.currentRoute);
   reactiveRouteMap.set(router, routeRef);
   router.onRouteChange((to) => {
     routeRef.value = to;
@@ -328,32 +319,18 @@ function getReactiveRoute(router) {
   return routeRef;
 }
 var PLUGIN_DATA_KEY3 = "channel";
-function extractEvents(location) {
-  if (typeof location === "string") return void 0;
-  if (typeof location === "object" && "events" in location) return location.events;
-  return void 0;
-}
-function enrichLocationWithNavId(location, navId) {
-  return injectQueryKey(location, NAV_ID_KEY, navId);
-}
-function extractNavId(location) {
-  return extractQueryKey(location, NAV_ID_KEY);
-}
 var ChannelPlugin = {
   name: "channel",
   install(context, options) {
     const useUniEventChannel = options.useUniEventChannel ?? false;
     if (useUniEventChannel) {
-      context.onEnrichLocation((location) => {
-        const navId = generateUniqueId("nav-");
-        return enrichLocationWithNavId(location, navId);
-      });
+      context.onEnrichLocation((location2) => injectQueryKey(location2, NAV_ID_KEY, generateUniqueId("nav-")));
     }
     context.onAfterResolve((enrichedLocation, pluginData) => {
       if (!useUniEventChannel) return;
-      const navId = extractNavId(enrichedLocation);
+      const navId = extractQueryKey(enrichedLocation, NAV_ID_KEY);
       if (!navId) return;
-      const events = extractEvents(enrichedLocation);
+      const events = readLocationField(enrichedLocation, "events");
       const internalChannel = new UniEventChannel(navId);
       if (events) {
         for (const [event, handler] of Object.entries(events)) {
@@ -460,9 +437,6 @@ function buildLocation(path, query, animation, events) {
 }
 
 // src/plugins/interceptor/install.ts
-function isWebPlatform() {
-  return getPlatform().isH5;
-}
 var InterceptorManager = class {
   constructor() {
     /** 路由器内部发起的 uni API 调用计数器，用于区分路由器调用和外部调用 */
@@ -483,11 +457,9 @@ var InterceptorManager = class {
    * 检查当前调用是否由路由器内部发起，若是则消费计数并放行
    */
   isRouterCall() {
-    if (this.routerCallCount > 0) {
-      this.routerCallCount--;
-      return true;
-    }
-    return false;
+    if (this.routerCallCount === 0) return false;
+    this.routerCallCount--;
+    return true;
   }
   /**
    * 获取路由器实例
@@ -510,43 +482,32 @@ var InterceptorManager = class {
   }
 };
 var activeManager = null;
+function consumeNavigationPromise(result) {
+  void result.catch(() => {
+  });
+}
 function handleInterceptedNavigation(api, args) {
   const router = activeManager?.getRouter();
   if (!router) return false;
+  if (api === "navigateBack") {
+    consumeNavigationPromise(router.back(args.delta || 1, extractAnimationFromArgs(args)));
+    return false;
+  }
+  const { path, query } = parseUniUrl(args.url || "");
+  if (!path) return false;
   switch (api) {
-    case "navigateTo": {
-      const { path, query } = parseUniUrl(args.url || "");
-      if (path) {
-        const events = args.events;
-        router.push(buildLocation(path, query, extractAnimationFromArgs(args), events));
-      }
+    case "navigateTo":
+      consumeNavigationPromise(router.push(buildLocation(path, query, extractAnimationFromArgs(args), args.events)));
       break;
-    }
-    case "redirectTo": {
-      const { path, query } = parseUniUrl(args.url || "");
-      if (path) {
-        router.replace(buildLocation(path, query));
-      }
+    case "redirectTo":
+      consumeNavigationPromise(router.replace(buildLocation(path, query)));
       break;
-    }
-    case "switchTab": {
-      const { path } = parseUniUrl(args.url || "");
-      if (path) {
-        router.push(path);
-      }
+    case "switchTab":
+      consumeNavigationPromise(router.push(path));
       break;
-    }
-    case "reLaunch": {
-      const { path, query } = parseUniUrl(args.url || "");
-      if (path) {
-        router.relaunch(buildLocation(path, query));
-      }
+    case "reLaunch":
+      consumeNavigationPromise(router.relaunch(buildLocation(path, query)));
       break;
-    }
-    case "navigateBack": {
-      router.back(args.delta || 1, extractAnimationFromArgs(args));
-      break;
-    }
   }
   return false;
 }
@@ -564,11 +525,11 @@ function handleWebSwitchTab(args) {
 }
 function installInterceptors(router) {
   if (typeof uni.addInterceptor !== "function") {
-    console.warn("[uni-router] uni.addInterceptor is not available, interceptUniApi option will be ignored");
+    warn("uni.addInterceptor is not available, interceptUniApi option will be ignored");
     return;
   }
   if (activeManager) {
-    console.warn("[uni-router] Another router instance has already installed interceptors. Replacing with the new instance. Only one router instance with interceptUniApi is supported.");
+    warn("Another router instance has already installed interceptors. Replacing with the new instance. Only one router instance with interceptUniApi is supported.");
     removeInterceptors();
   }
   activeManager = new InterceptorManager();
@@ -579,7 +540,7 @@ function installInterceptors(router) {
         if (activeManager?.isRouterCall()) {
           return args;
         }
-        if (api === "switchTab" && isWebPlatform()) {
+        if (api === "switchTab" && getPlatform().isH5) {
           return handleWebSwitchTab(args);
         }
         const result = handleInterceptedNavigation(api, args);

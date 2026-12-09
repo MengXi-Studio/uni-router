@@ -234,11 +234,18 @@ router.back(10) // 当前栈只有 3 层
 
 ### NAVIGATION_DUPLICATED
 
-`push` 到当前已处于的页面（路径、名称、查询参数均相同）：
+`push` 到当前已处于的页面（路径、名称、查询参数与 `params` 均相同）：
 
 ```ts
 // 当前在 /pages/about/about
 await router.push({ name: 'about' }) // 抛出 NAVIGATION_DUPLICATED
+```
+
+query 与 `params` 中 `__` 开头的内部字段（`__nav_id`、`__navId` 等）不参与比较；因此同一页面传递不同 `params` 时不算重复导航，会正常打开新页面：
+
+```ts
+// 当前在 /pages/detail/detail，params 为 { id: 1 }
+await router.push({ path: '/pages/detail/detail', params: { id: 2 } }) // 正常导航
 ```
 
 ::: tip 仅 push 检测

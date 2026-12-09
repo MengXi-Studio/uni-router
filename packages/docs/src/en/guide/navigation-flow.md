@@ -137,7 +137,7 @@ if (mode === 'push' && this.isSameRouteLocation(to, from)) {
 }
 ```
 
-Compares `path` + `name` + `query`; if all match, it's considered a duplicate.
+Compares `path` + `name` + `query` + `params`; if all match, it's considered a duplicate. Internal fields starting with `__` in the query or `params` (`__nav_id`, `__navId`, etc.) are generated during navigation or written after a successful one, and are ignored.
 
 ::: warning Why Only push Checks
 - `replace`: Often used to refresh the current page

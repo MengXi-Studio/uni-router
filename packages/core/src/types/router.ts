@@ -190,9 +190,9 @@ export interface Router {
 	 *
 	 * 执行完整的导航守卫链（beforeEach → beforeResolve），守卫可中止或重定向返回操作。
 	 * 返回同步后的当前路由位置，调用者可获取返回到的目标页面信息。
-	 * 注意：物理返回键和浏览器后退不经过路由器，无法被守卫拦截。
+	 * App 物理返回键 / 导航栏返回与 H5 浏览器后退由 onBeforeBack 接入；小程序原生返回无法拦截。
 	 *
-	 * @param delta - 返回的页面数，默认为 1
+	 * @param delta - 返回的页面数，默认为 1（必须为正整数）
 	 * @param options - 额外选项（AnimationPlugin 通过模块增强添加 animation 字段）
 	 * @returns 返回到的目标路由位置
 	 * @throws {NavigationFailure} 导航被守卫中止或 API 调用失败时抛出

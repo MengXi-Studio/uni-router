@@ -91,6 +91,17 @@ export function markRouterCall(): void {
 }
 
 /**
+ * 接收路由器内部转发的导航 Promise，避免外部 API 调用产生 unhandled rejection
+ *
+ * 导航失败已经由 router.onError 统一处理，这里只负责消化 Promise。
+ *
+ * @param result - 导航 Promise
+ */
+function consumeNavigationPromise(result: Promise<unknown>): void {
+	void result.catch(() => {})
+}
+
+/**
  * 处理被拦截的外部导航调用
  *
  * 阻止原始 uni API 调用，转由路由器执行完整的守卫链和导航流程。
@@ -105,7 +116,7 @@ function handleInterceptedNavigation(api: string, args: Record<string, any>): fa
 
 	// navigateBack 不涉及 URL，直接按 delta 转发
 	if (api === 'navigateBack') {
-		router.back(args.delta || 1, extractAnimationFromArgs(args))
+		consumeNavigationPromise(router.back(args.delta || 1, extractAnimationFromArgs(args)))
 		return false
 	}
 
@@ -114,17 +125,17 @@ function handleInterceptedNavigation(api: string, args: Record<string, any>): fa
 
 	switch (api) {
 		case 'navigateTo':
-			router.push(buildLocation(path, query, extractAnimationFromArgs(args), args.events))
+			consumeNavigationPromise(router.push(buildLocation(path, query, extractAnimationFromArgs(args), args.events)))
 			break
 		case 'redirectTo':
-			router.replace(buildLocation(path, query))
+			consumeNavigationPromise(router.replace(buildLocation(path, query)))
 			break
 		case 'switchTab':
 			// 仅小程序 / App 平台走到此处（H5 已在 invoke 中通过 handleWebSwitchTab 放行）
-			router.push(path)
+			consumeNavigationPromise(router.push(path))
 			break
 		case 'reLaunch':
-			router.relaunch(buildLocation(path, query))
+			consumeNavigationPromise(router.relaunch(buildLocation(path, query)))
 			break
 	}
 

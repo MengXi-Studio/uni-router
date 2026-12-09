@@ -60,13 +60,23 @@ console.log(result.eventChannel) // EventChannel 实例（仅 push 可用）
 
 ### 重复导航检测
 
-`push` 会检测目标是否与当前位置完全相同（路径、名称、查询参数均一致），相同时抛出 `NAVIGATION_DUPLICATED`：
+`push` 会检测目标是否与当前位置完全相同（路径、名称、查询参数与 `params` 均一致），相同时抛出 `NAVIGATION_DUPLICATED`：
 
 ```ts
 // 当前已在 /pages/about/about?id=1
 await router.push({ name: 'about', query: { id: '1' } })
 // → 抛出 NavigationFailure (NAVIGATION_DUPLICATED)
 ```
+
+同一页面但 `params` 不同时**不算**重复导航，会正常打开新页面：
+
+```ts
+// 当前在详情页，params 为 { id: 1 }
+await router.push({ path: '/pages/detail/detail', params: { id: 2 } })
+// → 正常导航到新的详情页
+```
+
+query 与 `params` 中 `__` 开头的内部字段（`__nav_id`、`__navId` 等）由路由在导航时生成或导航成功后写入，不参与重复判断。
 
 ::: warning 仅 push 检测重复
 `replace` / `relaunch` / `back` **不检测重复**。这是因为 `replace` 常用于刷新当前页，`relaunch` 常用于重置到当前页（如退出登录后回到首页），`back` 返回的页面本就可能与当前相同。

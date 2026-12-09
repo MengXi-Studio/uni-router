@@ -2,34 +2,8 @@ import type { RouteLocation } from '@/types'
 import { RouterErrorCode } from '@/enums'
 import { NavigationFailure } from '@/errors'
 import { goBack } from '@/navigation'
-import { getPlatform, getPlus } from '@/utils'
+import { getHashPath, getH5LocationPath, getPlatform, getPlus } from '@/utils'
 import type { BackGuardDeps } from './type'
-
-/**
- * 从 location.hash 提取规范化页面路径
- *
- * `'#/pages/test/test'` → `'/pages/test/test'`（移除 query）
- *
- * @param hash - location.hash 值
- * @returns 规范化后的页面路径
- */
-function getHashPath(hash: string): string {
-	return hash.replace(/^#\/?/, '/').split('?')[0]
-}
-
-/**
- * 从当前地址解析页面路径
- *
- * hash 模式（默认）：`'#/pages/test/test?x=1'` → `'/pages/test/test'`
- * history 模式：`'/pages/test/test?x=1'` → `'/pages/test/test'`
- *
- * @returns 移除 query 后的页面路径，根路径为 `'/'`
- */
-function getH5LocationPath(): string {
-	const { hash, pathname } = location
-	if (hash && hash.startsWith('#/')) return getHashPath(hash)
-	return pathname.split('?')[0] || '/'
-}
 
 /**
  * 返回守卫管理器

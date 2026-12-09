@@ -1,7 +1,7 @@
 export { getPlatform, getPlus } from './platform'
 export type { PlatformInfo, PlusGlobal } from './type'
 export { generateRandomId, generateUniqueId } from './id'
-export { buildFullPath, parseQuery, normalizePath } from './path'
+export { buildFullPath, parseQuery, normalizePath, getHashPath, getH5LocationPath, getH5LocationQuery } from './path'
 export { warn, isObject, addWithCleanup, safeGetCurrentPages } from './general'
 export { serializeQueryValue, serializeQuery, isSameQuery, createRouteLocation, createStartLocation } from './query'
 export { injectQueryKey, extractQueryKey } from './route'

@@ -137,7 +137,7 @@ if (mode === 'push' && this.isSameRouteLocation(to, from)) {
 }
 ```
 
-比较 `path` + `name` + `query`，完全一致则判定为重复。
+比较 `path` + `name` + `query` + `params`，完全一致则判定为重复；query 与 `params` 中 `__` 开头的内部字段（`__nav_id`、`__navId` 等）由路由在导航时生成或导航成功后写入，不参与比较。
 
 ::: warning 为何仅 push 检测
 - `replace`：常用于刷新当前页

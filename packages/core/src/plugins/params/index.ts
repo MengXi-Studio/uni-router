@@ -68,6 +68,13 @@ export const ParamsPlugin: RouterPlugin = {
 			}
 		})
 
+		// onNavigationAbort: 导航被中止 / 失败 / 判定重复时，清除本次刚写入的 params，
+		// 避免未使用的参数残留在内存与 storage 中
+		context.onNavigationAbort(pluginData => {
+			const data = pluginData[PLUGIN_DATA_KEY]
+			if (data?.paramsKey) paramsManager.remove(decodeURIComponent(data.paramsKey))
+		})
+
 		// onRouteSync: 从 URL query 中提取 __params_key，重建 params
 		context.onRouteSync((query, params) => {
 			const paramsKey = query[PARAMS_KEY]
