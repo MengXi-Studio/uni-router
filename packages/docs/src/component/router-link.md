@@ -114,7 +114,7 @@ export function createApp() {
 
 - **类型**: `string`
 - **默认值**: `'navigator-hover'`
-- **说明**: 按下时的样式类（仅非 H5 平台生效），对应 `<navigator>` 的 `hover-class` 属性；H5 端渲染为 `<a>`，使用原生 CSS `:hover` 提供反馈。设置为 `'none'` 可禁用点击态
+- **说明**: 按下时的样式类（仅非 H5 平台生效），对应 `<navigator>` 的 `hover-class` 属性；H5 端渲染为 `<a>`，组件样式未内置 `:hover` 规则，如需悬停反馈请自行编写样式。设置为 `'none'` 可禁用点击态
 
 ### hoverStopPropagation
 
@@ -339,7 +339,7 @@ async function handleClick(event: unknown) {
 
 ### 不支持 active-class 的原因
 
-vue-router 的 `active-class` 依赖浏览器 URL 实时匹配，而 uni-app 的导航由原生页面栈管理，组件无法感知当前页面状态。如需高亮当前页面对应的链接，可通过 `useRoute()` 手动判断：
+vue-router 的 `active-class` 是组件 prop 级别的配置，而 `RouterLink` 未提供 `activeClass` prop；组件内部已通过 `useLink().isActive` / `isExactActive` 基于 `useRoute()` 计算匹配状态。需要高亮当前页面对应的链接时，可用 `useLink()` / `useRoute()` 自行实现：
 
 ```vue
 <script setup lang="ts">

@@ -41,14 +41,16 @@ router.push('/pages/about/about')
 // With query (auto-parsed)
 router.push('/pages/detail/detail?id=1&name=Tom')
 
-// Named route name (not recommended, use name form instead)
-router.push('about')
+// A string is always resolved as a path — named routes need the object form
+// router.push('about') resolves to the path /about, not to name: 'about'
+router.push({ name: 'about' })
 ```
 
 ::: warning String path limitations
-- Path should start with `/` (auto-completed)
+- The leading `/` is optional (added automatically)
 - Cannot pass `params` (only query strings)
 - Cannot specify advanced options like `animation` / `events`
+- A string is always treated as a **path**, never as a route name
 - Recommend using object form for full capabilities
 :::
 
@@ -112,7 +114,13 @@ await router.push({
 ## Property Details
 
 ::: info Plugin dependencies
-The `params`, `persistent`, `animation`, and `events` field types are always available (providing complete type hints), but at runtime they require the corresponding plugin to be registered to take effect. Using them without registering the plugin will throw a `PLUGIN_REQUIRED` error. See [Plugin System](../guide/plugins) for details.
+The `params`, `persistent`, `animation`, and `events` field types are always available (providing complete type hints), but at runtime they require the corresponding plugin to take effect.
+
+- `params` / `events` / `animation` throw `PLUGIN_REQUIRED` (`RouterError`) when navigated without the matching plugin
+- `persistent` alone never throws: it is only a persistence switch for ParamsPlugin and is silently ignored without it
+- Without ChannelPlugin, `events` throws; with `useUniEventChannel: true`, `replace` / `relaunch` can also carry `events`
+
+See [Plugin System](../guide/plugins) for details.
 :::
 
 ### path / name
@@ -143,10 +151,9 @@ router.push({ name: 'detail', query: { user: { name: 'Tom' } } })
 // URL: /pages/detail/detail?user=%5Bobject%20Object%5D
 // Receiver: route.value.query.user === '[object Object]'
 
-// ✅ Array (serialized to string)
-router.push({ name: 'detail', query: { ids: [1, 2, 3] } })
-// URL: /pages/detail/detail?ids=1%2C2%2C3
-// Receiver: route.value.query.ids === '1,2,3' (string)
+// ⚠️ Arrays are outside QueryValue (runtime String()s them to '1,2,3', but type checking fails)
+// router.push({ name: 'detail', query: { ids: [1, 2, 3] } })
+// To pass an array, serialize it first: query: { ids: '1,2,3' }, or use params
 ```
 
 ### params
@@ -279,29 +286,37 @@ console.log(route.value.fullPath)
 
 #### _synced
 
+::: warning Internal flag — do not rely on it
+`_synced` is marked `@internal` in the type definitions. It only distinguishes "navigation flow" from "state sync", and its stability is not guaranteed.
+:::
+
 Marks whether this route change is a "state sync" (not a complete navigation):
 
 ```ts
 router.onRouteChange((to, from) => {
   if (to._synced) {
-    // State sync: e.g., physical back button, TabBar click
+    // State sync: physical back button, TabBar click, sync after router.back()
     console.log('State sync, not active navigation')
   } else {
-    // Complete navigation: push / replace / back, etc.
+    // currentRoute written by the navigation flow: push / replace / relaunch
     console.log('Complete navigation')
   }
 })
 ```
 
-::: tip _synced applications
-- When physical back button is triggered, route state syncs but `_synced` is `true`
-- When TabBar click switches, `_synced` is also `true`
-- Can be used to distinguish active navigation from passive state changes, deciding whether to perform certain side effects
+::: tip Boundaries of _synced
+- Physical back button, TabBar click, H5 browser back: `_synced` is `true`
+- `router.back()` also syncs via `syncCurrentRoute()` when it finishes, so `_synced` is `true` as well
+- It therefore cannot distinguish an active back from a passive one
 :::
 
 ## Type Parsing Methods
 
 `RouteLocation` provides three type-parsing methods — `queryInt` / `queryNumber` / `queryBool` — to get typed data from query.
+
+::: tip Empty string means absent
+When a query value is an empty string (e.g. `?id=`), all three methods return `defaultValue` directly (`undefined` if no default was given) — never `NaN` / `false`.
+:::
 
 ### queryInt
 
@@ -332,8 +347,8 @@ Parse a query parameter as a boolean:
 ```ts
 const route = useRoute()
 
-// Only recognizes strings 'true' / '1' → true, 'false' / '0' → false
-// Other values (including number 1 / 0, boolean true / false) return defaultValue
+// Query values are stringified before entering RouteLocation (1 → '1', true → 'true'),
+// so 'true' / '1' → true and 'false' / '0' → false; unrecognized strings return defaultValue
 const enabled = route.value.queryBool('enabled')          // true
 const debug = route.value.queryBool('debug')              // false
 const unknown = route.value.queryBool('other', false)     // false (returns default when unrecognized)

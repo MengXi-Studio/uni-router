@@ -88,21 +88,24 @@ await router.push({ name: 'user', query: { tab: 'profile' } })
 
 ### Solutions
 
-**Solution 1: Use `params` (recommended)**
+**Solution 1: Use `params` for the first entry**
 
 ```ts
-// params stored via internal Map, doesn't depend on URL
+// params are written to currentRoute before navigation, so the first entry can read them
 await router.push({ name: 'user', params: { tab: 'profile' } })
 
-// Target page
+// Target page (first entry)
 const route = useRoute()
-console.log(route.params.tab) // 'profile'
+console.log(route.value.params.tab) // 'profile'
 ```
 
-::: warning params Limitation
-`params` depends on `__params_key` injected into URL query. But `switchTab` doesn't support query, so **TabBar pages actually cannot receive params either**.
+::: warning params Limitation on TabBar Pages
+`params` depends on `__params_key` injected into URL query, while `switchTab` carries no query, so `__params_key` is not passed along with the `switchTab` URL:
 
-This is a uni-app hard limitation. Data passing between TabBar pages needs to rely on global state (Pinia/Vuex) or storage.
+- **First entry** to a TabBar page: params are written to `currentRoute` before navigation, so `route.params` is readable
+- **After refresh or back**: params cannot be rebuilt from the URL
+
+Use global state (Pinia/Vuex) or storage for critical data. For non-TabBar pages, pass data via query instead, or enable `persistent: true` for params so they can be restored from storage after refresh.
 :::
 
 **Solution 2: Global state management**
@@ -177,8 +180,9 @@ Back interception capability per platform:
 | --- | --- | --- | --- |
 | Physical back / navigation-bar back / `uni.navigateBack` | ✅ via `onBackPress` | — | ❌ |
 | Browser back button / back gesture | — | ✅ via `popstate` | — |
-| iOS edge swipe back | ⚠️ requires `setSideSlipGesture('none')` | — | — |
-| `router.back()` / programmatic `uni.navigateBack` | ✅ | ✅ | ✅ (requires `InterceptorPlugin`) |
+| iOS edge swipe back | ⚠️ requires configuring `app.setSideSlipGesture` to return `'none'` | — | — |
+| `router.back()` | ✅ | ✅ | ✅ (runs the guard chain itself, no plugin needed) |
+| Direct external `uni.navigateBack` | ✅ | ✅ | ⚠️ Requires `InterceptorPlugin` (and `interceptUniApi: true`) to enter the guard chain |
 
 ### Not Supported: Mini-Program Native Back
 
@@ -379,7 +383,7 @@ router.push({ name: 'user', params: { profile: { name: 'Tom' } } })
 ```ts
 // Render different content based on params in page
 const route = useRoute()
-const userId = computed(() => route.query.id)
+const userId = computed(() => route.value.query.id)
 ```
 
 ## Limitation 9: EventChannel push Only
@@ -449,9 +453,12 @@ import { useRouter } from '@meng-xi/uni-router'
 
 const router = useRouter()
 
-onLaunch(() => {
+onLaunch((options) => {
   router.isReady().then(() => {
-    router.guardRoute(undefined, {
+    // At onLaunch the page stack is empty and currentRoute is still START_LOCATION;
+    // pass options.path so the real entry page is validated
+    const launchPath = options?.path ? `/${options.path}` : undefined
+    router.guardRoute(launchPath, {
       onAbort: (failure) => {
         // Guard aborted (e.g., not logged in), navigate to a safe page
         console.warn('Cold start guard aborted:', failure.code)

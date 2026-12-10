@@ -185,6 +185,8 @@ Some low-version mini-program base libraries may **ignore the `false` returned b
 After enabling the interceptor, the `success` / `fail` / `complete` callbacks of direct `uni.navigateTo()` calls **will not be triggered**.
 
 Because the original call is blocked (returns `false`) and forwarded to the router. The router returns a Promise instead of callbacks.
+
+Exception: on the H5 platform, `uni.switchTab` is allowed through and its `success` callback is wrapped, so that callback still triggers (see "Differentiated Strategy for the H5 Platform" below).
 :::
 
 ```ts
@@ -230,12 +232,16 @@ After enabling the interceptor, the router's own `push` / `replace` / `relaunch`
 ### 5. Special Handling for switchTab
 
 ```ts
-case 'switchTab': {
-  const { path } = parseUniUrl(args.url || '')
-  if (path) {
-    router.push(path) // Forward to push, router auto-selects switchTab based on meta.isTab
-  }
-  break
+// All APIs parse the URL once before the switch
+const { path, query } = parseUniUrl(args.url || '')
+if (!path) return false
+
+switch (api) {
+  case 'switchTab':
+    // Only mini-program / App platforms reach here (H5 is let through at the invoke stage)
+    consumeNavigationPromise(router.push(path))
+    break
+  // other API branches...
 }
 ```
 
@@ -286,12 +292,10 @@ function handleWebSwitchTab(args: Record<string, any>): Record<string, any> {
 }
 ```
 
-Platform detection identifies the H5 platform via the existence of `window` / `document` objects:
+Platform detection goes through `getPlatform().isH5`: it first reads `uni.getSystemInfoSync().uniPlatform === 'web'`, and falls back to checking `typeof window` / `typeof document` when an older uni-app version doesn't return `uniPlatform`:
 
 ```ts
-function isWebPlatform(): boolean {
-  return typeof window !== 'undefined' && typeof document !== 'undefined'
-}
+const isH5 = uniPlatform === 'web' || (uniPlatform === '' && typeof window !== 'undefined' && typeof document !== 'undefined')
 ```
 
 ::: warning Guard Limitations on the H5 Platform
@@ -398,13 +402,17 @@ This ensures guards are **globally enforced**, regardless of navigation source.
 
 ### Installation
 
-When `interceptUniApi: true`, automatically installed in the router constructor:
+`InterceptorPlugin` installs the interceptors in `install()`:
 
 ```ts
-constructor(options: RouterOptions) {
-  // ...
-  if (this._interceptUniApi) {
-    installInterceptors(this)
+// Inside InterceptorPlugin
+export const InterceptorPlugin: RouterPlugin = {
+  name: 'interceptor',
+  install(context, options) {
+    const interceptUniApi = options.interceptUniApi ?? false
+    if (!interceptUniApi) return
+    installInterceptors(context.router)
+    // ...
   }
 }
 ```
@@ -444,7 +452,7 @@ const router = createRouter({
 // Auth guard
 router.beforeEach((to, from) => {
   const isLoggedIn = !!uni.getStorageSync('token')
-  if (to.meta.requireAuth && !isLoggedIn()) {
+  if (to.meta.requireAuth && !isLoggedIn) {
     return { name: 'login' }
   }
   // else: pass (return undefined)

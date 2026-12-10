@@ -1,7 +1,6 @@
 import type { RouterPlugin, PluginContext } from '@/types/plugin'
 import type { RouterOptions } from '@/types'
 import { installInterceptors, removeInterceptors } from './install'
-import type { App } from 'vue'
 
 // Re-export implementation code for external use
 export { markRouterCall, installInterceptors, removeInterceptors } from './install'
@@ -25,7 +24,7 @@ export const InterceptorPlugin: RouterPlugin = {
 		installInterceptors(context.router)
 
 		// onAppInstall: 注册清理逻辑
-		context.onAppInstall((app: App) => {
+		context.onAppInstall(app => {
 			if (typeof app.onUnmount === 'function') {
 				app.onUnmount(() => removeInterceptors())
 			}

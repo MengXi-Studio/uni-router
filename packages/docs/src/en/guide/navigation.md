@@ -60,13 +60,23 @@ console.log(result.eventChannel) // EventChannel instance (push only)
 
 ### Duplicate Navigation Detection
 
-`push` checks if the target is exactly the same as the current position (path, name, query all match), and throws `NAVIGATION_DUPLICATED` when they match:
+`push` checks if the target is exactly the same as the current position (path, name, query and `params` all match), and throws `NAVIGATION_DUPLICATED` when they match:
 
 ```ts
 // Currently at /pages/about/about?id=1
 await router.push({ name: 'about', query: { id: '1' } })
 // → Throws NavigationFailure (NAVIGATION_DUPLICATED)
 ```
+
+The same page with different `params` is **not** a duplicate and opens a new page:
+
+```ts
+// Currently on the detail page with params { id: 1 }
+await router.push({ path: '/pages/detail/detail', params: { id: 2 } })
+// → Navigates to the new detail page
+```
+
+Internal fields starting with `__` in the query or `params` (`__nav_id`, `__navId`, etc.) are generated during navigation or written after a successful one, and are ignored.
 
 ::: warning Only push Checks Duplicates
 `replace` / `relaunch` / `back` **don't check duplicates**. This is because `replace` is often used to refresh the current page, `relaunch` to reset to the current page (like returning home after logout), and `back` may return to a page that's the same as current.
@@ -83,6 +93,8 @@ When the target is a TabBar page (`meta.isTab: true`), `push` switches to `uni.s
 | `events` | ✅ Works | ❌ Ignored |
 | `eventChannel` | ✅ Returned | ❌ `undefined` |
 
+> The `events` / `eventChannel` rows above describe the default mode (native EventChannel); with `useUniEventChannel: true` enabled, TabBar targets also return a built-in `eventChannel` (`events` works too).
+
 ```ts
 // TabBar page, query will be ignored
 await router.push({ name: 'user', query: { tab: 'profile' } })
@@ -90,7 +102,7 @@ await router.push({ name: 'user', query: { tab: 'profile' } })
 ```
 
 ::: warning This is a uni-app hard limitation
-`uni.switchTab` is determined by the mini-program spec and doesn't support URL parameters. To pass params to TabBar pages, use `params` (see special usage below).
+`uni.switchTab` is determined by the mini-program spec and doesn't support URL parameters. To pass params to TabBar pages, use `params` (see special usage below): `params` are written into `currentRoute` before navigation, so `route.params` is readable on first entry to a TabBar page; but `__params_key` is not carried in the URL, so it cannot be rebuilt after a refresh or when returning from another page.
 :::
 
 ## replace — Replace Navigation
@@ -157,7 +169,7 @@ So `relaunch` doesn't do duplicate checking to ensure these scenarios work norma
 `back` returns to the previous page or multiple pages. It's the only "back" operation that executes the full guard chain.
 
 ```ts
-router.back(delta?: number, options?: { animation: NavigationAnimation }): Promise<RouteLocation>
+router.back(delta?: number, options?: Record<string, any>): Promise<RouteLocation>
 ```
 
 ```ts
@@ -247,7 +259,7 @@ Named routes decouple from paths. When refactoring, just modify `path` in the ro
 ## Special Usage: params for Complex Data
 
 ::: info Requires ParamsPlugin
-The `params` and `persistent` features require registering `ParamsPlugin`. Using them without registration throws a `PLUGIN_REQUIRED` error.
+The `params` and `persistent` features require registering `ParamsPlugin`. Without it, passing `params` throws `PLUGIN_REQUIRED`; a lone `persistent` does not throw but is silently ignored.
 :::
 
 uni-app native navigation only supports URL query (strings). Uni Router's `params` breaks this limitation:
@@ -313,7 +325,7 @@ const router = createRouter({
 
 ::: warning params Limitations
 1. **Doesn't support functions, Symbols, or other non-JSON-serializable values**
-2. **TabBar pages**: Since `switchTab` doesn't support query, `__params_key` cannot be passed, so TabBar pages cannot receive params
+2. **TabBar pages**: `switchTab` doesn't support query, so `__params_key` is not carried in the URL. `params` are written into `currentRoute` before navigation, so `route.params` is readable on first entry to a TabBar page; but params cannot be rebuilt after a refresh or when returning to that page
 3. **`relaunch` / stack overflow**: Will clear or rebuild the page stack, original page params cannot be retained, use global state to pass data
 :::
 
@@ -343,8 +355,6 @@ eventChannel.emit('init', { message: 'Init data' })
 
 ```ts
 // Target page
-import { getCurrentPages } from 'uni-app'
-
 const pages = getCurrentPages()
 const currentPage = pages[pages.length - 1]
 const eventChannel = currentPage.getOpenerEventChannel()
@@ -478,18 +488,18 @@ Animation is **native window animation on App**, **CSS transition on H5** (only 
 
 ## Concurrent Navigation Handling
 
-Uni Router has built-in concurrent navigation queueing:
+Uni Router has a built-in serial navigation queue:
 
 ```ts
 // Two consecutive navigations
 router.push({ name: 'a' })  // Executes immediately
-router.push({ name: 'b' })  // Waits for first to complete
+router.push({ name: 'b' })  // Queued, runs after the first completes
 ```
 
 ```
 Timeline:
   t0: push(a) starts executing
-  t1: push(b) enters waiting (pendingNavigation exists)
+  t1: push(b) enters the queue (previous navigation still running)
   t2: push(a) completes → push(b) starts executing
   t3: push(b) completes
 ```
@@ -519,7 +529,7 @@ router.beforeEach((to, from) => {
 
 ## Navigation Failure Handling
 
-All navigation methods return Promises that reject with `NavigationFailure` on failure:
+All navigation methods return Promises that reject with `NavigationFailure` on navigation failure; entry validation errors (`PLUGIN_REQUIRED` / `ROUTE_NOT_FOUND`) throw a plain `RouterError`:
 
 ```ts
 import { NavigationFailure, RouterErrorCode } from '@meng-xi/uni-router'
@@ -541,10 +551,9 @@ try {
       case RouterErrorCode.NAVIGATION_API_ERROR:
         console.error('uni API failed', error.cause)
         break
-      case RouterErrorCode.PLUGIN_REQUIRED:
-        console.error('Used plugin feature without registering plugin:', error.message)
-        break
     }
+  } else if (error.code === RouterErrorCode.PLUGIN_REQUIRED) {
+    console.error('Used plugin feature without registering plugin:', error.message)
   }
 }
 ```

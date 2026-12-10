@@ -142,7 +142,7 @@ interface RouteLocation {
   path: string                    // Page path
   name?: string                   // Route name
   query: Record<string, string>   // Query parameters
-  params: Record<string, any>     // Page parameters (complex data)
+  params: Readonly<Record<string, ParamValue>>  // Page parameters (read-only)
   meta: RouteMeta                 // Route meta information
   fullPath: string                // Full path (including query)
   _synced?: boolean               // Whether it's a state sync (physical back, etc.)
@@ -186,7 +186,7 @@ const list = route.value.params.list as Item[]
 ```
 
 ::: warning params Limitations
-`params` functionality requires registering `ParamsPlugin`. Using it without registration throws a `PLUGIN_REQUIRED` error.
+`params` functionality requires registering `ParamsPlugin`. Without it, passing `params` to `push` / `replace` / `relaunch` throws a `PLUGIN_REQUIRED` error; merely reading `route.params` does not throw (it is an empty object in that case).
 
 Other limitations:
 - params is stored in memory by default and lost on H5 refresh; set `persistent: true` (or global `paramsPersistent: true`) to persist to storage, surviving refresh
@@ -286,8 +286,8 @@ channel.once('init', (data) => {
 
 ::: tip Differences from native getOpenerEventChannel
 - Native `getOpenerEventChannel()` only works with `push`, and events are lost when emit precedes on
-- `usePageChannel()` supports all navigation methods (requires `useUniEventChannel: true`), and sticky caching prevents event loss
-- `__nav_id` is persisted in the URL, so the channel can be rebuilt after H5 refresh
+- `usePageChannel()` supports `push` / `replace` / `relaunch` (requires `ChannelPlugin` and `useUniEventChannel: true`), and sticky caching prevents event loss
+- `__nav_id` is passed in the navigation URL query; after an H5 refresh the initiator instance is gone, so a new empty channel is created and cannot reach the original page
 :::
 
 See [`usePageChannel()` API](../api/use-page-channel) and [Page Communication](./navigation#special-usage-page-communication) for details.
@@ -336,11 +336,11 @@ onBeforeRouteLeave((to, from) => {
 | Guard not registered | No interception, navigation proceeds normally |
 | Async guards | Supports async/await and returning Promises |
 | Component unmount | Guard is automatically removed, no cleanup needed |
-| Global guards | `onBeforeRouteLeave` guards have lower priority than `router.beforeEach` global guards |
+| Global guards | Executes in registration order like any `beforeEach` guard; since it is registered during component setup, it usually runs after global guards registered at app startup |
 
 ## useLink()
 
-Exposes the internal behavior of [RouterLink](../../component/router-link) as a composable, for building custom navigation components. Consistent with Vue Router 4.x's `useLink`.
+Exposes the internal behavior of [RouterLink](../component/router-link) as a composable, for building custom navigation components. Consistent with Vue Router 4.x's `useLink`.
 
 ### Basic Usage
 
@@ -440,25 +440,25 @@ export const useUserStore = defineStore('user', () => {
 
 ## Using with Options API
 
-If using the Options API, access via `this.$router` and `this.$route`:
+If using the Options API, prefer uni-router's own `this.$Router` and `this.$Route`:
 
 ```vue
 <script>
 export default {
   computed: {
     currentPath() {
-      return this.$route.path
+      return this.$Route.path
     },
     pageTitle() {
-      return this.$route.meta.title
+      return this.$Route.meta.title
     }
   },
   methods: {
     navigate() {
-      this.$router.push({ name: 'about' })
+      this.$Router.push({ name: 'about' })
     },
     goBack() {
-      this.$router.back()
+      this.$Router.back()
     }
   }
 }
@@ -467,7 +467,7 @@ export default {
 
 ### Global Property Registration
 
-`app.use(router)` automatically registers the `$router` and `$route` global properties:
+`app.use(router)` always registers `$Router` / `$Route`. Lowercase `$router` / `$route` are registered only when unoccupied, so they never overwrite the built-in `vue-router` on H5:
 
 ```ts
 // main.ts
@@ -477,7 +477,7 @@ import router from './router'
 
 export function createApp() {
   const app = createSSRApp(App)
-  app.use(router) // Registers $router and $route
+  app.use(router) // Registers $Router / $Route (and lowercase aliases when unoccupied)
   return { app }
 }
 ```

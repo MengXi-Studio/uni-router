@@ -87,23 +87,26 @@ const router = createRouter({
 - **默认值**: `false`
 - **说明**: 是否拦截 uni 原生导航 API（`navigateTo` / `redirectTo` / `switchTab` / `reLaunch` / `navigateBack`）
 
-启用后直接调用 `uni.navigateTo()` 等方法将被拦截并转由路由器处理，确保路由守卫（`beforeEach` / `beforeResolve` / `afterEach`）始终生效。
+启用后直接调用 `uni.navigateTo()` 等方法将被拦截并转由路由器处理，从而执行路由守卫（`beforeEach` / `beforeResolve` / `afterEach`）（H5 的 `switchTab` 例外，见下方副作用）。
 
 ```ts
+import { InterceptorPlugin } from '@meng-xi/uni-router'
+
 const router = createRouter({
   routes,
+  plugins: [InterceptorPlugin],
   interceptUniApi: true // 拦截原生 API
 })
 ```
 
 ::: warning 启用后的副作用
 1. 直接调用 `uni.navigateTo()` 等方法的 `success` / `fail` 回调将不会被触发（原始调用被阻止后转由路由器执行）
-2. H5 平台 TabBar 点击会触发 `uni.switchTab`，已做特殊处理：放行原始调用并在 `success` 中同步路由状态
+2. H5 平台 TabBar 点击会触发 `uni.switchTab`，已做特殊处理：放行原始调用并在 `success` 中同步路由状态。**该路径不执行 `beforeEach` / `beforeResolve`，TabBar 页的权限校验需在页面 `onShow` 或 `afterEach` 中处理**
 3. 建议统一使用 `router.push()` / `router.replace()` / `router.back()` 进行导航
 :::
 
 ::: tip 何时启用
-- 需要确保所有导航都经过守卫（如权限控制）
+- 需要非 TabBar 页面的外部导航也经过守卫（如权限控制）
 - 迁移阶段，逐步替换原生 API 调用
 - 第三方库直接调用 `uni.navigateTo` 时需要守卫生效
 :::
@@ -140,7 +143,7 @@ const router = createRouter({
 
 - **类型**: `number`
 - **默认值**: `0`（永不超时）
-- **说明**: 路由器就绪超时时间（毫秒）。当路由器在此时间内未能完成初始化时，`await router.isReady()` 将被 reject，防止路由器初始化异常时 Promise 永久挂起
+- **说明**: 路由器就绪超时时间（毫秒）。计时从**首次调用 `router.isReady()`** 开始，在此时间内未能就绪则 reject，防止初始化异常时 Promise 永久挂起
 
 ```ts
 const router = createRouter({
@@ -165,9 +168,12 @@ const router = createRouter({
   - 单次导航可通过 `persistent` 选项覆盖此默认值
 
 ```ts
+import { ParamsPlugin } from '@meng-xi/uni-router'
+
 // 全局默认持久化
 const router = createRouter({
   routes: [...],
+  plugins: [ParamsPlugin],
   paramsPersistent: true
 })
 
@@ -190,7 +196,7 @@ await router.push({
 持久化会写入 storage，频繁使用大对象会增加存储开销。建议：
 - 仅在需要 H5 刷新后恢复数据的场景启用
 - 大对象优先使用内存模式（`persistent: false`）
-- 持久化的 params 应及时清理（`router` 会在页面关闭时自动清理）
+- 失效的持久化 params 会在页面切走后的状态同步中由清理机制回收
 :::
 
 需要注册 `ParamsPlugin` 才生效。若设置了此选项但未注册插件，路由器会输出警告。
@@ -200,20 +206,23 @@ await router.push({
 - **类型**: `boolean`
 - **默认值**: `false`
 - **说明**: 是否使用内置通信管理器替代 uni.navigateTo 的原生 EventChannel。需要注册 `ChannelPlugin` 才生效。若设置了此选项但未注册插件，路由器会输出警告。
-  - `false`（默认）：push 使用 uni.navigateTo 原生 EventChannel，其他导航方式不支持页面通信
-  - `true`：所有导航方式（push/replace/relaunch/back）都使用内置通信管理器
+  - `false`（默认）：push 使用 uni.navigateTo 原生 EventChannel，其他导航方式不支持页面通信（push 到 TabBar 页面时同样为 `undefined`）
+  - `true`：`push` / `replace` / `relaunch` 都返回内置通信管理器；`back()` 返回 `RouteLocation`，不创建也不返回通道
 
 内置通信管理器基于 `uni.$emit` / `uni.$on` / `uni.$off` 全局事件总线实现：
 - 每次导航生成唯一 `navigationId` 隔离事件通道，避免全局事件冲突
 - 目标页面通过 [`usePageChannel()`](./use-page-channel) 获取通道
 - 粘性事件缓存：`emit` 总是缓存事件参数，`on` / `once` 注册时异步触发，解决导航方 `emit` 早于目标页面 `setup` 注册监听器的时序问题
-- `__nav_id` 通过 URL query 传递并持久化存储，H5 刷新后仍可重建通道
+- `__nav_id` 通过导航 URL query 传递，H5 刷新后地址栏保留该 query，可据此重建通道；通道实例本身保存在内存中
 - 页面卸载时自动清理监听器，防止内存泄漏
 
 ```ts
+import { ChannelPlugin, ParamsPlugin } from '@meng-xi/uni-router'
+
 const router = createRouter({
   routes,
-  useUniEventChannel: true // 所有导航方式支持页面通信
+  plugins: [ChannelPlugin, ParamsPlugin],
+  useUniEventChannel: true // push / replace / relaunch 支持页面通信
 })
 
 // replace / relaunch 现在也返回 eventChannel
@@ -269,7 +278,7 @@ const router = createRouter({
 })
 ```
 
-仅 iOS 生效；Android 使用物理返回键，由 `onBackPress` 接入守卫链。详见[守卫 - 返回守卫](../guide/guards#返回守卫-onbeforeback)。
+仅 iOS 生效；Android 使用物理返回键，由 `onBackPress` 接入守卫链。该配置可在所有平台直接声明，**无需**用 `#ifdef APP-PLUS` 包裹：库内部通过 `globalThis.plus` 安全读取 HTML5+ 对象，非 App 平台不会触碰 `plus`。详见[守卫 - 返回守卫](../guide/guards#返回守卫-onbeforeback)。
 
 ## 完整示例
 

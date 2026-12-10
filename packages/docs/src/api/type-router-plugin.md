@@ -22,7 +22,7 @@ interface RouterPlugin {
 | 插件 | name | 说明 |
 | --- | --- | --- |
 | `ParamsPlugin` | `'params'` | 页面参数传递（`params`/`persistent`），详见[导航 - params](../guide/navigation#特殊用法-params-传递复杂数据) |
-| `AnimationPlugin` | `'animation'` | 导航动画（App 端），详见[导航 - 动画](../guide/navigation#特殊用法-导航动画) |
+| `AnimationPlugin` | `'animation'` | 导航动画（App 原生窗口动画 / H5 CSS 过渡，仅 `push` / `back` 生效），详见[导航 - 动画](../guide/navigation#特殊用法-导航动画) |
 | `ChannelPlugin` | `'channel'` | 页面间通信 + `usePageChannel()`，详见[导航 - 通信](../guide/navigation#特殊用法-页面间通信) |
 | `InterceptorPlugin` | `'interceptor'` | 拦截 uni 原生导航 API，详见[拦截器机制](../guide/interceptor) |
 

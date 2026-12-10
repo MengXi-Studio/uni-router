@@ -37,26 +37,18 @@ const route = useRoute()
  */
 const uids = ref<number[]>([])
 
-function register(uid: number): number {
-	if (!uids.value.includes(uid)) uids.value.push(uid)
-	return uids.value.indexOf(uid)
-}
-
-function unregister(uid: number): void {
-	const i = uids.value.indexOf(uid)
-	if (i !== -1) uids.value.splice(i, 1)
-}
-
 function indexOf(uid: number): number {
 	return uids.value.indexOf(uid)
 }
 
-function notifyChange(item: TabBarItemProps, index: number) {
-	emit('change', item, index)
+function register(uid: number): number {
+	if (!uids.value.includes(uid)) uids.value.push(uid)
+	return indexOf(uid)
 }
 
-function notifyError(error: NavigationFailure) {
-	emit('error', error)
+function unregister(uid: number): void {
+	const i = indexOf(uid)
+	if (i !== -1) uids.value.splice(i, 1)
 }
 
 provide(TABBAR_KEY, {
@@ -68,8 +60,8 @@ provide(TABBAR_KEY, {
 	register,
 	unregister,
 	indexOf,
-	notifyChange,
-	notifyError
+	notifyChange: (item: TabBarItemProps, index: number) => emit('change', item, index),
+	notifyError: (error: NavigationFailure) => emit('error', error)
 } satisfies TabBarContext)
 
 /** 容器内联样式：背景、层级、边框；注入 --mx-tabbar-background 供徽标描边使用 */

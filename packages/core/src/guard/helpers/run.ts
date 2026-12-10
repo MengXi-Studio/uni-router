@@ -44,7 +44,7 @@ export async function runGuard(guard: NavigationGuard, to: RouteLocation, from: 
 		const returnValue = guard(to, from)
 
 		// 超时与守卫执行竞速
-		const result = await Promise.race([
+		return await Promise.race([
 			Promise.resolve(returnValue).then((value): GuardResult => {
 				resolved = true
 				if (timer) clearTimeout(timer)
@@ -52,15 +52,12 @@ export async function runGuard(guard: NavigationGuard, to: RouteLocation, from: 
 			}),
 			timeoutPromise
 		])
-
-		return result
 	} catch {
+		// 守卫抛出异常或已超时，均视为取消导航
 		if (!resolved) {
 			resolved = true
 			if (timer) clearTimeout(timer)
-			return { type: 'abort', code: RouterErrorCode.NAVIGATION_CANCELLED }
 		}
-		// 超时已触发，忽略捕获的异常
 		return { type: 'abort', code: RouterErrorCode.NAVIGATION_CANCELLED }
 	}
 }

@@ -294,16 +294,20 @@ The `headerTemplate` option controls the comment header at the top of the genera
 ```ts
 // Default header (headerTemplate: true)
 generateRouter({ headerTemplate: true })
-// Generated:
+// Generated (each placeholder becomes its own JSDoc tag line; text between placeholders is discarded):
 // /**
-//  * generate-router 2026-06-24 14:30:00 1.0.0
+//  * @plugin generate-router
+//  * @date 2026-06-24 14:30:00
+//  * @version 1.0.0
 //  */
 
 // Custom date format
 generateRouter({ headerTemplate: '{name} {date:YYYY-MM-DD} {version}' })
 // Generated:
 // /**
-//  * generate-router 2026-06-24 1.0.0
+//  * @plugin generate-router
+//  * @date 2026-06-24
+//  * @version 1.0.0
 //  */
 
 // Custom fields
@@ -313,7 +317,10 @@ generateRouter({
 })
 // Generated:
 // /**
-//  * generate-router MengXi Studio 2026-06-24 14:30:00 1.0.0
+//  * @plugin generate-router
+//  * @author MengXi Studio
+//  * @date 2026-06-24 14:30:00
+//  * @version 1.0.0
 //  */
 ```
 

@@ -1,6 +1,6 @@
 # useLink()
 
-Exposes the internal behavior of [RouterLink](../../component/router-link) as a composable, for building custom navigation components.
+Exposes the internal behavior of [RouterLink](../component/router-link) as a composable, for building custom navigation components.
 
 ## Type
 
@@ -105,10 +105,10 @@ const currentTab = computed(() => {
 
 ## Relationship with RouterLink
 
-`useLink()` is the internal implementation of the [RouterLink component](../../component/router-link). The component uses `useLink()` internally to obtain navigation state. With `useLink()`, you can build custom navigation logic without relying on the `RouterLink` component.
+`useLink()` is the internal implementation of the [RouterLink component](../component/router-link). The component uses `useLink()` internally to obtain navigation state. With `useLink()`, you can build custom navigation logic without relying on the `RouterLink` component.
 
 ## Next Steps
 
-- [RouterLink Component](../../component/router-link) — Declarative navigation component
+- [RouterLink Component](../component/router-link) — Declarative navigation component
 - [useRouter](./use-router) — Router instance
-- [Composables Guide](../../guide/composables) — Detailed composables guide
+- [Composables Guide](../guide/composables) — Detailed composables guide

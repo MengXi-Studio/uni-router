@@ -60,13 +60,23 @@ console.log(result.eventChannel) // EventChannel 实例（仅 push 可用）
 
 ### 重复导航检测
 
-`push` 会检测目标是否与当前位置完全相同（路径、名称、查询参数均一致），相同时抛出 `NAVIGATION_DUPLICATED`：
+`push` 会检测目标是否与当前位置完全相同（路径、名称、查询参数与 `params` 均一致），相同时抛出 `NAVIGATION_DUPLICATED`：
 
 ```ts
 // 当前已在 /pages/about/about?id=1
 await router.push({ name: 'about', query: { id: '1' } })
 // → 抛出 NavigationFailure (NAVIGATION_DUPLICATED)
 ```
+
+同一页面但 `params` 不同时**不算**重复导航，会正常打开新页面：
+
+```ts
+// 当前在详情页，params 为 { id: 1 }
+await router.push({ path: '/pages/detail/detail', params: { id: 2 } })
+// → 正常导航到新的详情页
+```
+
+query 与 `params` 中 `__` 开头的内部字段（`__nav_id`、`__navId` 等）由路由在导航时生成或导航成功后写入，不参与重复判断。
 
 ::: warning 仅 push 检测重复
 `replace` / `relaunch` / `back` **不检测重复**。这是因为 `replace` 常用于刷新当前页，`relaunch` 常用于重置到当前页（如退出登录后回到首页），`back` 返回的页面本就可能与当前相同。
@@ -83,6 +93,8 @@ await router.push({ name: 'about', query: { id: '1' } })
 | `events` | ✅ 生效 | ❌ 被忽略 |
 | `eventChannel` | ✅ 返回 | ❌ `undefined` |
 
+> 上表 `events` / `eventChannel` 行为默认模式（原生 EventChannel）下的表现；启用 `useUniEventChannel: true` 后，TabBar 目标同样返回内置 `eventChannel`（`events` 也可用）。
+
 ```ts
 // TabBar 页面，query 会被忽略
 await router.push({ name: 'user', query: { tab: 'profile' } })
@@ -90,7 +102,7 @@ await router.push({ name: 'user', query: { tab: 'profile' } })
 ```
 
 ::: warning 这是 uni-app 的硬限制
-`uni.switchTab` 由小程序规范决定，不支持 URL 参数。如需向 TabBar 页面传参，使用 `params`（见下文特殊用法）。
+`uni.switchTab` 由小程序规范决定，不支持 URL 参数。如需向 TabBar 页面传参，使用 `params`（见下文特殊用法）：`params` 在导航前已写入 `currentRoute`，首次进入 TabBar 页时 `route.params` 可读；但 `__params_key` 不随 URL 传递，刷新或从其他页面返回后无法重建。
 :::
 
 ## replace — 替换导航
@@ -246,7 +258,7 @@ router.push({
 ## 特殊用法：params 传递复杂数据
 
 ::: info 需要 ParamsPlugin
-`params` 和 `persistent` 功能需要注册 `ParamsPlugin`。未注册时使用将抛出 `PLUGIN_REQUIRED` 错误。
+`params` 和 `persistent` 功能需要注册 `ParamsPlugin`。未注册时传入 `params` 会抛 `PLUGIN_REQUIRED`；单独传 `persistent` 不抛错，但会被静默忽略。
 :::
 
 uni-app 原生导航仅支持 URL query（字符串）。Uni Router 的 `params` 突破了这一限制：
@@ -312,7 +324,7 @@ const router = createRouter({
 
 ::: warning params 的局限
 1. **不支持函数、Symbol 等非 JSON 可序列化值**
-2. **TabBar 页面**：由于 `switchTab` 不支持 query，`__params_key` 无法传递，TabBar 页面无法接收 params
+2. **TabBar 页面**：`switchTab` 不支持 query，`__params_key` 不随 URL 传递。`params` 在导航前已写入 `currentRoute`，因此首次进入 TabBar 页时 `route.params` 可读；但刷新或返回该页面后无法重建 params
 3. **`relaunch` / 栈溢出**：会清空或重建页面栈，原页面 params 无法保留，需用全局状态传递
 :::
 
@@ -342,8 +354,6 @@ eventChannel.emit('init', { message: '初始化数据' })
 
 ```ts
 // 目标页面
-import { getCurrentPages } from 'uni-app'
-
 const pages = getCurrentPages()
 const currentPage = pages[pages.length - 1]
 const eventChannel = currentPage.getOpenerEventChannel()
@@ -477,18 +487,18 @@ await router.back(1, { animation: { type: 'slide-out-right', duration: 500 } })
 
 ## 并发导航处理
 
-Uni Router 内置并发导航排队机制：
+Uni Router 内置并发导航串行队列机制：
 
 ```ts
 // 连续两次导航
 router.push({ name: 'a' })  // 立即执行
-router.push({ name: 'b' })  // 等待第一次完成后再执行
+router.push({ name: 'b' })  // 入队，等待第一次完成后再执行
 ```
 
 ```
 时间线:
   t0: push(a) 开始执行
-  t1: push(b) 进入等待（pendingNavigation 存在）
+  t1: push(b) 入队等待（前一次导航未完成）
   t2: push(a) 完成 → push(b) 开始执行
   t3: push(b) 完成
 ```
@@ -518,7 +528,7 @@ router.beforeEach((to, from) => {
 
 ## 导航失败处理
 
-所有导航方法返回 Promise，失败时 reject `NavigationFailure`：
+所有导航方法返回 Promise，导航失败时 reject `NavigationFailure`；入口校验错误（`PLUGIN_REQUIRED` / `ROUTE_NOT_FOUND`）抛出的是 `RouterError`：
 
 ```ts
 import { NavigationFailure, RouterErrorCode } from '@meng-xi/uni-router'
@@ -540,10 +550,9 @@ try {
       case RouterErrorCode.NAVIGATION_API_ERROR:
         console.error('uni API 失败', error.cause)
         break
-      case RouterErrorCode.PLUGIN_REQUIRED:
-        console.error('使用了插件功能但未注册插件:', error.message)
-        break
     }
+  } else if (error.code === RouterErrorCode.PLUGIN_REQUIRED) {
+    console.error('使用了插件功能但未注册插件:', error.message)
   }
 }
 ```

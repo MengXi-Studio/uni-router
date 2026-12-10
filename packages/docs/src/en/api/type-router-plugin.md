@@ -22,7 +22,7 @@ interface RouterPlugin {
 | Plugin | name | Description |
 | --- | --- | --- |
 | `ParamsPlugin` | `'params'` | Page parameter passing (`params`/`persistent`), see [Navigation - params](../guide/navigation#special-usage-params-passing-complex-data) |
-| `AnimationPlugin` | `'animation'` | Navigation animation (App only), see [Navigation - Animation](../guide/navigation#special-usage-navigation-animation) |
+| `AnimationPlugin` | `'animation'` | Navigation animation (native on App / CSS transitions on H5; only `push` / `back`), see [Navigation - Animation](../guide/navigation#special-usage-navigation-animation) |
 | `ChannelPlugin` | `'channel'` | Page communication + `usePageChannel()`, see [Navigation - Communication](../guide/navigation#special-usage-page-communication) |
 | `InterceptorPlugin` | `'interceptor'` | Intercept uni native navigation APIs, see [Interceptor Mechanism](../guide/interceptor) |
 
@@ -67,7 +67,7 @@ interface PluginContext {
   /** During syncCurrentRoute, extract plugin data from URL query */
   onRouteSync(hook: (query: Record<string, string>, params: Record<string, any>) => void): void
 
-  ** Triggered when router.install() is called */
+  /** Triggered when router.install() is called */
   onAppInstall(hook: (app: App) => void): void
 
   /** Current route location (read-only) */

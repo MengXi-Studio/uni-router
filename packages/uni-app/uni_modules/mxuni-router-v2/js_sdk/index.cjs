@@ -101,159 +101,11 @@ function isNavigationFailure(error, code) {
   return error instanceof NavigationFailure && (code ? error.code === code : true);
 }
 
-// src/guard/helpers/resolve.ts
-function isRedirect(value) {
-  return typeof value === "object" && value !== null && "location" in value;
-}
-function resolveGuardReturn(value) {
-  if (value === false) {
-    return { type: "abort", code: "NAVIGATION_ABORTED" /* NAVIGATION_ABORTED */ };
-  }
-  if (value instanceof Error) {
-    return { type: "abort", code: "NAVIGATION_CANCELLED" /* NAVIGATION_CANCELLED */ };
-  }
-  if (value === true || value === void 0 || value === null || value === void 0) {
-    return { type: "next" };
-  }
-  if (isRedirect(value)) {
-    return { type: "next", redirect: value.location, mode: value.mode };
-  }
-  return { type: "next", redirect: value };
-}
-
-// src/utils/general.ts
-function warn(message) {
-  if (typeof console !== "undefined") {
-    console.warn(`[uni-router] ${message}`);
-  }
-}
-function isObject(value) {
-  return value !== null && typeof value === "object";
-}
-function safeGetCurrentPages() {
-  if (typeof getCurrentPages !== "function") return [];
-  return getCurrentPages();
-}
-
-// src/guard/helpers/run.ts
-async function runGuard(guard, to, from, timeout) {
-  let resolved = false;
-  let timer;
-  const timeoutPromise = new Promise((resolve) => {
-    if (timeout > 0) {
-      timer = setTimeout(() => {
-        if (!resolved) {
-          resolved = true;
-          warn(`Navigation guard "${guard.name || "anonymous"}" timed out after ${timeout / 1e3}s. Make sure your guard resolves (returns a value or throws).`);
-          resolve({ type: "abort", code: "NAVIGATION_CANCELLED" /* NAVIGATION_CANCELLED */ });
-        }
-      }, timeout);
-    }
-  });
-  try {
-    const returnValue = guard(to, from);
-    const result = await Promise.race([
-      Promise.resolve(returnValue).then((value) => {
-        resolved = true;
-        if (timer) clearTimeout(timer);
-        return resolveGuardReturn(value);
-      }),
-      timeoutPromise
-    ]);
-    return result;
-  } catch {
-    if (!resolved) {
-      resolved = true;
-      if (timer) clearTimeout(timer);
-      return { type: "abort", code: "NAVIGATION_CANCELLED" /* NAVIGATION_CANCELLED */ };
-    }
-    return { type: "abort", code: "NAVIGATION_CANCELLED" /* NAVIGATION_CANCELLED */ };
-  }
-}
-async function runGuardQueue(guards, to, from, timeout) {
-  for (const guard of guards) {
-    const result = await runGuard(guard, to, from, timeout);
-    if (result.type === "abort") return result;
-    if (result.redirect) return result;
-  }
-  return { type: "next" };
-}
-
-// src/guard/index.ts
-function createGuardManager(guardTimeout = DEFAULT_GUARD_TIMEOUT) {
-  const beforeGuards = [];
-  const beforeResolveGuards = [];
-  const afterGuards = [];
-  const beforeBackGuards = [];
-  function beforeEach(guard) {
-    beforeGuards.push(guard);
-    return () => {
-      const index = beforeGuards.indexOf(guard);
-      if (index > -1) beforeGuards.splice(index, 1);
-    };
-  }
-  function beforeResolve(guard) {
-    beforeResolveGuards.push(guard);
-    return () => {
-      const index = beforeResolveGuards.indexOf(guard);
-      if (index > -1) beforeResolveGuards.splice(index, 1);
-    };
-  }
-  function afterEach(guard) {
-    afterGuards.push(guard);
-    return () => {
-      const index = afterGuards.indexOf(guard);
-      if (index > -1) afterGuards.splice(index, 1);
-    };
-  }
-  function runBeforeGuards(to, from) {
-    return runGuardQueue(beforeGuards, to, from, guardTimeout);
-  }
-  function runBeforeResolveGuards(to, from) {
-    return runGuardQueue(beforeResolveGuards, to, from, guardTimeout);
-  }
-  async function runBeforeEnterGuards(to, from, route) {
-    if (!route.beforeEnter) return { type: "next" };
-    const guards = Array.isArray(route.beforeEnter) ? route.beforeEnter : [route.beforeEnter];
-    return runGuardQueue(guards, to, from, guardTimeout);
-  }
-  function runAfterGuards(to, from, failure) {
-    for (const guard of afterGuards) {
-      try {
-        guard(to, from, failure);
-      } catch {
-      }
-    }
-  }
-  function onBeforeBack(guard) {
-    beforeBackGuards.push(guard);
-    return () => {
-      const index = beforeBackGuards.indexOf(guard);
-      if (index > -1) beforeBackGuards.splice(index, 1);
-    };
-  }
-  async function runBeforeBackGuards(to, from) {
-    for (const guard of beforeBackGuards) {
-      const result = await Promise.resolve(guard(to, from));
-      if (result === false) return false;
-    }
-    return true;
-  }
-  return {
-    beforeEach,
-    beforeResolve,
-    afterEach,
-    runBeforeGuards,
-    runBeforeResolveGuards,
-    runBeforeEnterGuards,
-    runAfterGuards,
-    onBeforeBack,
-    runBeforeBackGuards
-  };
-}
-
 // src/utils/platform.ts
 var cached = null;
+function getPlus() {
+  return globalThis.plus;
+}
 function getPlatform() {
   if (cached) return cached;
   let uniPlatform = "";
@@ -264,7 +116,7 @@ function getPlatform() {
     osName = info.osName ?? info.platform ?? "";
   } catch {
   }
-  const isApp = uniPlatform === "app" || uniPlatform === "app-harmony" || uniPlatform === "" && typeof plus !== "undefined";
+  const isApp = uniPlatform === "app" || uniPlatform === "app-harmony" || uniPlatform === "" && getPlus() !== void 0;
   const isH5 = uniPlatform === "web" || uniPlatform === "" && typeof window !== "undefined" && typeof document !== "undefined";
   cached = {
     isApp,
@@ -318,6 +170,42 @@ function parseQuery(queryString) {
 function normalizePath(path) {
   return path.startsWith("/") ? path : `/${path}`;
 }
+function getHashPath(hash) {
+  return hash.replace(/^#\/?/, "/").split("?")[0];
+}
+function getH5LocationPath() {
+  const { hash, pathname } = location;
+  if (hash && hash.startsWith("#/")) return getHashPath(hash);
+  return pathname.split("?")[0] || "/";
+}
+function getH5LocationQuery() {
+  const { hash, search } = location;
+  const hasHashRoute = hash && hash.startsWith("#/");
+  const queryIndex = hasHashRoute ? hash.indexOf("?") : -1;
+  const queryString = hasHashRoute ? queryIndex === -1 ? "" : hash.slice(queryIndex + 1) : search.slice(1);
+  return queryString ? parseQuery(queryString) : {};
+}
+
+// src/utils/general.ts
+function warn(message) {
+  if (typeof console !== "undefined") {
+    console.warn(`[uni-router] ${message}`);
+  }
+}
+function isObject(value) {
+  return value !== null && typeof value === "object";
+}
+function addWithCleanup(list, item) {
+  list.push(item);
+  return () => {
+    const index = list.indexOf(item);
+    if (index > -1) list.splice(index, 1);
+  };
+}
+function safeGetCurrentPages() {
+  if (typeof getCurrentPages !== "function") return [];
+  return getCurrentPages();
+}
 
 // src/utils/query.ts
 function serializeQueryValue(value) {
@@ -348,6 +236,10 @@ function isSameQuery(a, b) {
 function createRouteLocation(base) {
   const query = Object.freeze(base.query);
   const params = base.params ? Object.freeze({ ...base.params }) : Object.freeze({});
+  function readRaw(key) {
+    const value = query[key];
+    return value === void 0 || value === "" ? void 0 : value;
+  }
   return {
     path: base.path,
     name: base.name,
@@ -357,22 +249,22 @@ function createRouteLocation(base) {
     fullPath: base.fullPath,
     ...base._synced !== void 0 && { _synced: base._synced },
     queryInt(key, defaultValue) {
-      const val = query[key];
-      if (val === void 0 || val === "") return defaultValue;
-      const parsed = parseInt(val, 10);
+      const value = readRaw(key);
+      if (value === void 0) return defaultValue;
+      const parsed = parseInt(value, 10);
       return isNaN(parsed) ? defaultValue : parsed;
     },
     queryNumber(key, defaultValue) {
-      const val = query[key];
-      if (val === void 0 || val === "") return defaultValue;
-      const parsed = Number(val);
+      const value = readRaw(key);
+      if (value === void 0) return defaultValue;
+      const parsed = Number(value);
       return isNaN(parsed) ? defaultValue : parsed;
     },
     queryBool(key, defaultValue) {
-      const val = query[key];
-      if (val === void 0) return defaultValue;
-      if (val === "true" || val === "1") return true;
-      if (val === "false" || val === "0") return false;
+      const value = readRaw(key);
+      if (value === void 0) return defaultValue;
+      if (value === "true" || value === "1") return true;
+      if (value === "false" || value === "0") return false;
       return defaultValue;
     }
   };
@@ -413,6 +305,10 @@ function injectQueryKey(location2, key, value) {
   }
   return location2;
 }
+function readLocationField(location2, key) {
+  if (typeof location2 === "string") return void 0;
+  return location2[key];
+}
 function extractQueryKey(location2, key) {
   if (typeof location2 === "string") return void 0;
   if (typeof location2 === "object" && "query" in location2) {
@@ -420,6 +316,125 @@ function extractQueryKey(location2, key) {
     return query?.[key];
   }
   return void 0;
+}
+
+// src/guard/helpers/resolve.ts
+function isRedirect(value) {
+  return typeof value === "object" && value !== null && "location" in value;
+}
+function resolveGuardReturn(value) {
+  if (value === false) {
+    return { type: "abort", code: "NAVIGATION_ABORTED" /* NAVIGATION_ABORTED */ };
+  }
+  if (value instanceof Error) {
+    return { type: "abort", code: "NAVIGATION_CANCELLED" /* NAVIGATION_CANCELLED */ };
+  }
+  if (value === true || value === void 0 || value === null) {
+    return { type: "next" };
+  }
+  if (isRedirect(value)) {
+    return { type: "next", redirect: value.location, mode: value.mode };
+  }
+  return { type: "next", redirect: value };
+}
+
+// src/guard/helpers/run.ts
+async function runGuard(guard, to, from, timeout) {
+  let resolved = false;
+  let timer;
+  const timeoutPromise = new Promise((resolve) => {
+    if (timeout > 0) {
+      timer = setTimeout(() => {
+        if (!resolved) {
+          resolved = true;
+          warn(`Navigation guard "${guard.name || "anonymous"}" timed out after ${timeout / 1e3}s. Make sure your guard resolves (returns a value or throws).`);
+          resolve({ type: "abort", code: "NAVIGATION_CANCELLED" /* NAVIGATION_CANCELLED */ });
+        }
+      }, timeout);
+    }
+  });
+  try {
+    const returnValue = guard(to, from);
+    return await Promise.race([
+      Promise.resolve(returnValue).then((value) => {
+        resolved = true;
+        if (timer) clearTimeout(timer);
+        return resolveGuardReturn(value);
+      }),
+      timeoutPromise
+    ]);
+  } catch {
+    if (!resolved) {
+      resolved = true;
+      if (timer) clearTimeout(timer);
+    }
+    return { type: "abort", code: "NAVIGATION_CANCELLED" /* NAVIGATION_CANCELLED */ };
+  }
+}
+async function runGuardQueue(guards, to, from, timeout) {
+  for (const guard of guards) {
+    const result = await runGuard(guard, to, from, timeout);
+    if (result.type === "abort") return result;
+    if (result.redirect) return result;
+  }
+  return { type: "next" };
+}
+
+// src/guard/index.ts
+function createGuardManager(guardTimeout = DEFAULT_GUARD_TIMEOUT) {
+  const beforeGuards = [];
+  const beforeResolveGuards = [];
+  const afterGuards = [];
+  const beforeBackGuards = [];
+  function beforeEach(guard) {
+    return addWithCleanup(beforeGuards, guard);
+  }
+  function beforeResolve(guard) {
+    return addWithCleanup(beforeResolveGuards, guard);
+  }
+  function afterEach(guard) {
+    return addWithCleanup(afterGuards, guard);
+  }
+  function runBeforeGuards(to, from) {
+    return runGuardQueue(beforeGuards, to, from, guardTimeout);
+  }
+  function runBeforeResolveGuards(to, from) {
+    return runGuardQueue(beforeResolveGuards, to, from, guardTimeout);
+  }
+  async function runBeforeEnterGuards(to, from, route) {
+    if (!route.beforeEnter) return { type: "next" };
+    const guards = Array.isArray(route.beforeEnter) ? route.beforeEnter : [route.beforeEnter];
+    return runGuardQueue(guards, to, from, guardTimeout);
+  }
+  function runAfterGuards(to, from, failure) {
+    for (const guard of afterGuards) {
+      try {
+        guard(to, from, failure);
+      } catch {
+      }
+    }
+  }
+  function onBeforeBack(guard) {
+    return addWithCleanup(beforeBackGuards, guard);
+  }
+  async function runBeforeBackGuards(to, from) {
+    for (const guard of beforeBackGuards) {
+      const result = await Promise.resolve(guard(to, from));
+      if (result === false) return false;
+    }
+    return true;
+  }
+  return {
+    beforeEach,
+    beforeResolve,
+    afterEach,
+    runBeforeGuards,
+    runBeforeResolveGuards,
+    runBeforeEnterGuards,
+    runAfterGuards,
+    onBeforeBack,
+    runBeforeBackGuards
+  };
 }
 
 // src/plugins/animation/helpers/index.ts
@@ -478,15 +493,20 @@ var EXIT_KEYFRAMES = {
   "zoom-fade-out": "mxuni-zoom-fade-out",
   "pop-out": "mxuni-pop-out"
 };
+function resolveKeyframe(keyframes, animation) {
+  const keyframe = keyframes[animation.type];
+  if (!keyframe) return null;
+  return { keyframe, duration: animation.duration ?? DEFAULT_ANIMATION_DURATION };
+}
 function animatePageEnter(animation) {
   if (!getPlatform().isH5) return;
   ensureH5AnimationStyles();
-  const keyframe = ENTER_KEYFRAMES[animation.type];
-  if (!keyframe) return;
+  const resolved = resolveKeyframe(ENTER_KEYFRAMES, animation);
+  if (!resolved) return;
   requestAnimationFrame(() => {
     const el = getTopPageElement();
     if (!el) return;
-    const duration = animation.duration ?? DEFAULT_ANIMATION_DURATION;
+    const { keyframe, duration } = resolved;
     el.style.animation = `${keyframe} ${duration}ms ease both`;
     const clear = () => {
       el.style.animation = "";
@@ -498,11 +518,11 @@ function animatePageEnter(animation) {
 async function animatePageExit(animation) {
   if (!getPlatform().isH5) return;
   ensureH5AnimationStyles();
-  const keyframe = EXIT_KEYFRAMES[animation.type];
-  if (!keyframe) return;
+  const resolved = resolveKeyframe(EXIT_KEYFRAMES, animation);
+  if (!resolved) return;
   const el = getTopPageElement();
   if (!el) return;
-  const duration = animation.duration ?? DEFAULT_ANIMATION_DURATION;
+  const { keyframe, duration } = resolved;
   el.style.animation = `${keyframe} ${duration}ms ease both`;
   await new Promise((resolve) => {
     const clear = () => {
@@ -542,9 +562,6 @@ function buildLocation(path, query, animation, events) {
 }
 
 // src/plugins/interceptor/install.ts
-function isWebPlatform() {
-  return getPlatform().isH5;
-}
 var InterceptorManager = class {
   constructor() {
     /** 路由器内部发起的 uni API 调用计数器，用于区分路由器调用和外部调用 */
@@ -565,11 +582,9 @@ var InterceptorManager = class {
    * 检查当前调用是否由路由器内部发起，若是则消费计数并放行
    */
   isRouterCall() {
-    if (this.routerCallCount > 0) {
-      this.routerCallCount--;
-      return true;
-    }
-    return false;
+    if (this.routerCallCount === 0) return false;
+    this.routerCallCount--;
+    return true;
   }
   /**
    * 获取路由器实例
@@ -595,43 +610,32 @@ var activeManager = null;
 function markRouterCall() {
   activeManager?.markRouterCall();
 }
+function consumeNavigationPromise(result) {
+  void result.catch(() => {
+  });
+}
 function handleInterceptedNavigation(api, args) {
   const router = activeManager?.getRouter();
   if (!router) return false;
+  if (api === "navigateBack") {
+    consumeNavigationPromise(router.back(args.delta || 1, extractAnimationFromArgs(args)));
+    return false;
+  }
+  const { path, query } = parseUniUrl(args.url || "");
+  if (!path) return false;
   switch (api) {
-    case "navigateTo": {
-      const { path, query } = parseUniUrl(args.url || "");
-      if (path) {
-        const events = args.events;
-        router.push(buildLocation(path, query, extractAnimationFromArgs(args), events));
-      }
+    case "navigateTo":
+      consumeNavigationPromise(router.push(buildLocation(path, query, extractAnimationFromArgs(args), args.events)));
       break;
-    }
-    case "redirectTo": {
-      const { path, query } = parseUniUrl(args.url || "");
-      if (path) {
-        router.replace(buildLocation(path, query));
-      }
+    case "redirectTo":
+      consumeNavigationPromise(router.replace(buildLocation(path, query)));
       break;
-    }
-    case "switchTab": {
-      const { path } = parseUniUrl(args.url || "");
-      if (path) {
-        router.push(path);
-      }
+    case "switchTab":
+      consumeNavigationPromise(router.push(path));
       break;
-    }
-    case "reLaunch": {
-      const { path, query } = parseUniUrl(args.url || "");
-      if (path) {
-        router.relaunch(buildLocation(path, query));
-      }
+    case "reLaunch":
+      consumeNavigationPromise(router.relaunch(buildLocation(path, query)));
       break;
-    }
-    case "navigateBack": {
-      router.back(args.delta || 1, extractAnimationFromArgs(args));
-      break;
-    }
   }
   return false;
 }
@@ -649,11 +653,11 @@ function handleWebSwitchTab(args) {
 }
 function installInterceptors(router) {
   if (typeof uni.addInterceptor !== "function") {
-    console.warn("[uni-router] uni.addInterceptor is not available, interceptUniApi option will be ignored");
+    warn("uni.addInterceptor is not available, interceptUniApi option will be ignored");
     return;
   }
   if (activeManager) {
-    console.warn("[uni-router] Another router instance has already installed interceptors. Replacing with the new instance. Only one router instance with interceptUniApi is supported.");
+    warn("Another router instance has already installed interceptors. Replacing with the new instance. Only one router instance with interceptUniApi is supported.");
     removeInterceptors();
   }
   activeManager = new InterceptorManager();
@@ -664,7 +668,7 @@ function installInterceptors(router) {
         if (activeManager?.isRouterCall()) {
           return args;
         }
-        if (api === "switchTab" && isWebPlatform()) {
+        if (api === "switchTab" && getPlatform().isH5) {
           return handleWebSwitchTab(args);
         }
         const result = handleInterceptedNavigation(api, args);
@@ -692,6 +696,12 @@ function promisifyUniApi(api, executor) {
     executor(resolve, (err) => reject(new UniApiError(api, err)));
   });
 }
+function toUniAnimationOptions(animation) {
+  return {
+    ...animation?.type && { animationType: animation.type },
+    ...animation?.duration != null && { animationDuration: animation.duration }
+  };
+}
 function uniNavigateTo(path, query, animation, events) {
   const url = buildFullPath(path, query ?? {});
   return new Promise((resolve, reject) => {
@@ -699,8 +709,7 @@ function uniNavigateTo(path, query, animation, events) {
     uni.navigateTo({
       url,
       events,
-      ...animation?.type && { animationType: animation.type },
-      ...animation?.duration != null && { animationDuration: animation.duration },
+      ...toUniAnimationOptions(animation),
       success: (res) => {
         if (getPlatform().isH5 && animation) animatePageEnter(animation);
         resolve(res.eventChannel);
@@ -727,8 +736,7 @@ function uniNavigateBack(delta = 1, animation) {
     markRouterCall();
     uni.navigateBack({
       delta,
-      ...animation?.type && { animationType: animation.type },
-      ...animation?.duration != null && { animationDuration: animation.duration },
+      ...toUniAnimationOptions(animation),
       success: resolve,
       fail: reject
     });
@@ -746,18 +754,15 @@ function hasQueryParams(query) {
 }
 
 // src/navigation/navigate.ts
+function warnSwitchTabUnsupported(query, animation, events) {
+  if (hasQueryParams(query)) warn("uni.switchTab does not support query parameters. They will be ignored.");
+  if (animation) warn("uni.switchTab does not support animation parameters. The animation option will be ignored.");
+  if (events) warn("uni.switchTab does not support events. The events option will be ignored.");
+}
 function navigateTo(options) {
   const { path, meta, query, animation, events } = options;
   if (meta.isTab) {
-    if (hasQueryParams(query)) {
-      warn("uni.switchTab does not support query parameters. They will be ignored.");
-    }
-    if (animation) {
-      warn("uni.switchTab does not support animation parameters. The animation option will be ignored.");
-    }
-    if (events) {
-      warn("uni.switchTab does not support events. The events option will be ignored.");
-    }
+    warnSwitchTabUnsupported(query, animation, events);
     return uniSwitchTab(path).then(() => void 0);
   }
   return uniNavigateTo(path, query, animation, events);
@@ -766,12 +771,7 @@ function replaceTo(options) {
   const { path, meta, query, animation } = options;
   if (meta.isTab) {
     warn("router.replace() to a tab page will close all non-tab pages instead of replacing the current page only");
-    if (hasQueryParams(query)) {
-      warn("uni.switchTab does not support query parameters. They will be ignored.");
-    }
-    if (animation) {
-      warn("uni.switchTab does not support animation parameters. The animation option will be ignored.");
-    }
+    warnSwitchTabUnsupported(query, animation);
     return uniSwitchTab(path);
   }
   if (animation) {
@@ -788,12 +788,7 @@ async function goBack(delta = 1, animation) {
 function relaunchTo(options) {
   const { path, meta, query, animation } = options;
   if (meta.isTab) {
-    if (hasQueryParams(query)) {
-      warn("uni.switchTab does not support query parameters. They will be ignored.");
-    }
-    if (animation) {
-      warn("uni.switchTab does not support animation parameters. The animation option will be ignored.");
-    }
+    warnSwitchTabUnsupported(query, animation);
     return uniSwitchTab(path);
   }
   if (animation) {
@@ -803,22 +798,23 @@ function relaunchTo(options) {
 }
 
 // src/navigation/context.ts
+function getTopPage() {
+  const pages = safeGetCurrentPages();
+  return pages[pages.length - 1];
+}
 function getPageStackLength() {
   return safeGetCurrentPages().length;
 }
 function getCurrentPagePath() {
-  const pages = safeGetCurrentPages();
-  if (pages.length === 0) return "/";
-  const currentPage = pages[pages.length - 1];
-  return `/${currentPage.route}`;
+  const page = getTopPage();
+  if (!page) return "/";
+  return `/${page.route}`;
 }
 function getCurrentPageQuery() {
-  const pages = safeGetCurrentPages();
-  if (pages.length === 0) return {};
-  const currentPage = pages[pages.length - 1];
-  if (!currentPage?.options) return {};
+  const page = getTopPage();
+  if (!page?.options) return {};
   const query = {};
-  for (const [key, value] of Object.entries(currentPage.options)) {
+  for (const [key, value] of Object.entries(page.options)) {
     if (value !== void 0) {
       query[key] = String(value);
     }
@@ -831,8 +827,7 @@ var START_LOCATION = createStartLocation();
 function createRouteState(readyTimeout = DEFAULT_READY_TIMEOUT) {
   let currentRoute = START_LOCATION;
   let ready = false;
-  const readyResolvers = [];
-  const readyRejecters = [];
+  const readyCallbacks = [];
   const listeners = [];
   let readyTimer = null;
   function getCurrentRoute() {
@@ -853,18 +848,19 @@ function createRouteState(readyTimeout = DEFAULT_READY_TIMEOUT) {
       listener(currentRoute, from);
     }
   }
+  function clearReadyTimer() {
+    if (!readyTimer) return;
+    clearTimeout(readyTimer);
+    readyTimer = null;
+  }
   function markReady() {
     if (ready) return;
     ready = true;
-    if (readyTimer) {
-      clearTimeout(readyTimer);
-      readyTimer = null;
-    }
-    for (const resolve of readyResolvers) {
+    clearReadyTimer();
+    for (const { resolve } of readyCallbacks) {
       resolve();
     }
-    readyResolvers.length = 0;
-    readyRejecters.length = 0;
+    readyCallbacks.length = 0;
   }
   function initCurrentRoute(path, meta, query) {
     const fullPath = buildFullPath(path, query);
@@ -876,28 +872,21 @@ function createRouteState(readyTimeout = DEFAULT_READY_TIMEOUT) {
   function onReady() {
     if (ready) return Promise.resolve();
     return new Promise((resolve, reject) => {
-      readyResolvers.push(resolve);
-      readyRejecters.push(reject);
-      if (readyTimeout > 0 && !readyTimer) {
-        readyTimer = setTimeout(() => {
-          if (ready) return;
-          const error = new Error(`[uni-router] Router isReady() timed out after ${readyTimeout}ms. The router was not initialized properly.`);
-          for (const rejecter of readyRejecters) {
-            rejecter(error);
-          }
-          readyResolvers.length = 0;
-          readyRejecters.length = 0;
-          readyTimer = null;
-        }, readyTimeout);
-      }
+      readyCallbacks.push({ resolve, reject });
+      if (readyTimeout <= 0 || readyTimer) return;
+      readyTimer = setTimeout(() => {
+        if (ready) return;
+        const error = new Error(`[uni-router] Router isReady() timed out after ${readyTimeout}ms. The router was not initialized properly.`);
+        for (const callback of readyCallbacks) {
+          callback.reject(error);
+        }
+        readyCallbacks.length = 0;
+        readyTimer = null;
+      }, readyTimeout);
     });
   }
   function onRouteChange(listener) {
-    listeners.push(listener);
-    return () => {
-      const index = listeners.indexOf(listener);
-      if (index > -1) listeners.splice(index, 1);
-    };
+    return addWithCleanup(listeners, listener);
   }
   return {
     getCurrentRoute,
@@ -952,68 +941,39 @@ function createRouteMatcher(routes, strict, paramsManager) {
     }
     throw new RouterError("ROUTE_NOT_FOUND" /* ROUTE_NOT_FOUND */, `Invalid route location: ${JSON.stringify(location2)}`);
   }
+  function createLocation(path, config, query) {
+    const params = extractParams(query);
+    return createRouteLocation({
+      path,
+      name: config?.name,
+      meta: config?.meta ?? {},
+      query,
+      fullPath: buildFullPath(path, query),
+      params
+    });
+  }
   function resolveFromPath(path) {
     const queryIndex = path.indexOf("?");
     const rawPath = queryIndex === -1 ? path : path.slice(0, queryIndex);
     const queryString = queryIndex === -1 ? "" : path.slice(queryIndex + 1);
     const normalizedPath = normalizePath(rawPath);
-    const config = pathMap.get(normalizedPath);
-    const query = queryString ? parseQuery(queryString) : {};
-    const meta = config?.meta ?? {};
-    const params = extractParams(query);
-    return createRouteLocation({
-      path: normalizedPath,
-      name: config?.name,
-      meta,
-      query,
-      fullPath: buildFullPath(normalizedPath, query),
-      params
-    });
+    return createLocation(normalizedPath, pathMap.get(normalizedPath), queryString ? parseQuery(queryString) : {});
   }
   function resolveFromPathRaw(location2) {
     const normalizedPath = normalizePath(location2.path);
-    const config = pathMap.get(normalizedPath);
-    const query = serializeQuery(location2.query);
-    const meta = config?.meta ?? {};
-    const params = extractParams(query);
-    return createRouteLocation({
-      path: normalizedPath,
-      name: config?.name,
-      meta,
-      query,
-      fullPath: buildFullPath(normalizedPath, query),
-      params
-    });
+    return createLocation(normalizedPath, pathMap.get(normalizedPath), serializeQuery(location2.query));
   }
   function resolveFromName(location2) {
     const config = nameMap.get(location2.name);
-    if (!config) {
-      if (strict) {
-        throw new RouterError("ROUTE_NOT_FOUND" /* ROUTE_NOT_FOUND */, `Route name "${location2.name}" not found`);
-      }
-      warn(`Route name "${location2.name}" not found`);
-      const query2 = serializeQuery(location2.query);
-      const path = `/${location2.name}`;
-      const params2 = extractParams(query2);
-      return createRouteLocation({
-        path,
-        meta: {},
-        query: query2,
-        fullPath: buildFullPath(path, query2),
-        params: params2
-      });
+    if (config) {
+      const resolvedPath = normalizePath(config.path);
+      return createLocation(resolvedPath, config, serializeQuery(location2.query));
     }
-    const query = serializeQuery(location2.query);
-    const resolvedPath = normalizePath(config.path);
-    const params = extractParams(query);
-    return createRouteLocation({
-      path: resolvedPath,
-      name: config.name,
-      meta: config.meta ?? {},
-      query,
-      fullPath: buildFullPath(resolvedPath, query),
-      params
-    });
+    if (strict) {
+      throw new RouterError("ROUTE_NOT_FOUND" /* ROUTE_NOT_FOUND */, `Route name "${location2.name}" not found`);
+    }
+    warn(`Route name "${location2.name}" not found`);
+    return createLocation(`/${location2.name}`, void 0, serializeQuery(location2.query));
   }
   function extractParams(query) {
     const params = {};
@@ -1035,11 +995,14 @@ function createRouteMatcher(routes, strict, paramsManager) {
 
 // src/plugins/params/helpers/index.ts
 function isPageInStack(key) {
-  const pages = safeGetCurrentPages();
-  const encodedKey = encodeURIComponent(key);
-  return pages.some((page) => {
-    const fullPath = page.$page?.fullPath ?? "";
-    return fullPath.includes(`${PARAMS_KEY}=${encodedKey}`);
+  return safeGetCurrentPages().some((page) => {
+    const fullPath = page.$page?.fullPath;
+    if (fullPath) {
+      const queryIndex = fullPath.indexOf("?");
+      const query = queryIndex === -1 ? {} : parseQuery(fullPath.slice(queryIndex + 1));
+      if (query[PARAMS_KEY] === key) return true;
+    }
+    return page.options?.[PARAMS_KEY] === key;
   });
 }
 
@@ -1049,6 +1012,31 @@ function createParamsManager(defaultPersistent) {
   let currentDefaultPersistent = defaultPersistent;
   function setDefaultPersistent(persistent) {
     currentDefaultPersistent = persistent;
+  }
+  function readStorage(key, removeInvalid) {
+    try {
+      const raw = uni.getStorageSync(PARAMS_STORAGE_PREFIX + key);
+      if (!raw) return void 0;
+      try {
+        return JSON.parse(raw);
+      } catch {
+        if (removeInvalid) uni.removeStorageSync(PARAMS_STORAGE_PREFIX + key);
+        return void 0;
+      }
+    } catch {
+      return void 0;
+    }
+  }
+  function forEachStoredKey(callback) {
+    try {
+      const info = uni.getStorageInfoSync();
+      for (const storageKey of info.keys) {
+        if (storageKey.startsWith(PARAMS_STORAGE_PREFIX)) {
+          callback(storageKey, storageKey.slice(PARAMS_STORAGE_PREFIX.length));
+        }
+      }
+    } catch {
+    }
   }
   function set(params, persistent) {
     const useStorage = persistent ?? currentDefaultPersistent;
@@ -1078,40 +1066,18 @@ function createParamsManager(defaultPersistent) {
       }
       return memoryMap.get(key);
     }
-    try {
-      const raw = uni.getStorageSync(PARAMS_STORAGE_PREFIX + key);
-      if (raw) {
-        if (!isPageInStack(key)) {
-          uni.removeStorageSync(PARAMS_STORAGE_PREFIX + key);
-          return void 0;
-        }
-        try {
-          return JSON.parse(raw);
-        } catch {
-          uni.removeStorageSync(PARAMS_STORAGE_PREFIX + key);
-          return void 0;
-        }
-      }
-    } catch {
+    const stored = readStorage(key, true);
+    if (!stored) return void 0;
+    if (!isPageInStack(key)) {
+      remove(key);
+      return void 0;
     }
-    return void 0;
+    return stored;
   }
   function peek(key) {
-    if (memoryMap.has(key)) {
-      return memoryMap.get(key);
-    }
-    try {
-      const raw = uni.getStorageSync(PARAMS_STORAGE_PREFIX + key);
-      if (raw) {
-        try {
-          return JSON.parse(raw);
-        } catch {
-          return void 0;
-        }
-      }
-    } catch {
-    }
-    return void 0;
+    const memory = memoryMap.get(key);
+    if (memory) return memory;
+    return readStorage(key, false);
   }
   function remove(key) {
     memoryMap.delete(key);
@@ -1121,49 +1087,68 @@ function createParamsManager(defaultPersistent) {
     }
   }
   function cleanupStale() {
+    if (safeGetCurrentPages().length === 0) return;
     for (const key of memoryMap.keys()) {
       if (!isPageInStack(key)) {
         memoryMap.delete(key);
       }
     }
-    try {
-      const info = uni.getStorageInfoSync();
-      for (const k of info.keys) {
-        if (k.startsWith(PARAMS_STORAGE_PREFIX)) {
-          const paramsKey = k.slice(PARAMS_STORAGE_PREFIX.length);
-          if (!isPageInStack(paramsKey)) {
-            uni.removeStorageSync(k);
-          }
-        }
-      }
-    } catch {
-    }
+    forEachStoredKey((storageKey, paramsKey) => {
+      if (!isPageInStack(paramsKey)) uni.removeStorageSync(storageKey);
+    });
   }
   function cleanupAll() {
     memoryMap.clear();
-    try {
-      const info = uni.getStorageInfoSync();
-      for (const k of info.keys) {
-        if (k.startsWith(PARAMS_STORAGE_PREFIX)) {
-          uni.removeStorageSync(k);
-        }
-      }
-    } catch {
-    }
+    forEachStoredKey((storageKey) => uni.removeStorageSync(storageKey));
   }
   return { set, get, peek, remove, cleanupStale, cleanupAll, setDefaultPersistent };
 }
 
 // src/router/location.ts
+function stableStringify(value) {
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "undefined";
+  if (Array.isArray(value)) return `[${value.map((item) => stableStringify(item)).join(",")}]`;
+  const record = value;
+  const keys = Object.keys(record).filter((key) => record[key] !== void 0).sort();
+  return `{${keys.map((key) => `${JSON.stringify(key)}:${stableStringify(record[key])}`).join(",")}}`;
+}
+function comparableKeys(params) {
+  return Object.keys(params).filter((key) => !key.startsWith("__") && params[key] !== void 0);
+}
+function isSameParams(a, b) {
+  if (a === b) return true;
+  const keysA = comparableKeys(a);
+  const keysB = comparableKeys(b);
+  if (keysA.length !== keysB.length) return false;
+  try {
+    return stableStringify(pickKeys(a, keysA)) === stableStringify(pickKeys(b, keysB));
+  } catch {
+    return false;
+  }
+}
+function pickKeys(params, keys) {
+  const result = {};
+  for (const key of keys) result[key] = params[key];
+  return result;
+}
+function comparableQuery(query) {
+  const result = {};
+  for (const key of Object.keys(query)) {
+    if (!key.startsWith("__")) result[key] = query[key];
+  }
+  return result;
+}
 function isSameRouteLocation(a, b) {
   if (a.path !== b.path) return false;
   if (a.name !== b.name) return false;
-  return isSameQuery(a.query, b.query);
+  if (!isSameQuery(comparableQuery(a.query), comparableQuery(b.query))) return false;
+  return isSameParams(a.params, b.params);
 }
 
 // src/router/sync.ts
 function createRouteSync(routeState, matcher, onSyncCleanup, runSyncHooks) {
   function syncRoute() {
+    if (getPageStackLength() === 0) return;
     const from = routeState.getCurrentRoute();
     const currentPath = getCurrentPagePath();
     const currentQuery = getCurrentPageQuery();
@@ -1173,21 +1158,27 @@ function createRouteSync(routeState, matcher, onSyncCleanup, runSyncHooks) {
     syncCurrentRoute();
     onSyncCleanup();
   }
-  function syncCurrentRoute() {
-    const currentPath = getCurrentPagePath();
-    const config = matcher.getRouteConfig(currentPath);
+  function syncLocation(path, query) {
+    const config = matcher.getRouteConfig(path);
     const meta = config?.meta ?? {};
-    const query = getCurrentPageQuery();
     const params = {};
     runSyncHooks(query, params);
-    const fullPath = buildFullPath(currentPath, query);
-    const to = createRouteLocation({ path: currentPath, name: config?.name, meta, query, fullPath, params: Object.keys(params).length > 0 ? params : void 0, _synced: true });
+    const fullPath = buildFullPath(path, query);
+    const to = createRouteLocation({ path, name: config?.name, meta, query, fullPath, params: Object.keys(params).length > 0 ? params : void 0, _synced: true });
     routeState.setCurrentRoute(to);
   }
-  return { syncRoute, syncCurrentRoute };
+  function syncCurrentRoute() {
+    syncLocation(getCurrentPagePath(), getCurrentPageQuery());
+  }
+  return { syncRoute, syncCurrentRoute, syncFromLocation: syncLocation };
 }
 
 // src/router/plugin-hooks.ts
+function registrar(hooks) {
+  return (hook) => {
+    hooks.push(hook);
+  };
+}
 var PluginHookManager = class {
   constructor(deps) {
     __publicField(this, "deps", deps);
@@ -1206,27 +1197,13 @@ var PluginHookManager = class {
   install(plugins, options) {
     const deps = this.deps;
     const context = {
-      onEnrichLocation: (hook) => {
-        this.enrichLocationHooks.push(hook);
-      },
-      onAfterResolve: (hook) => {
-        this.afterResolveHooks.push(hook);
-      },
-      onPrepareNavigation: (hook) => {
-        this.prepareNavigationHooks.push(hook);
-      },
-      onCompleteNavigation: (hook) => {
-        this.completeNavigationHooks.push(hook);
-      },
-      onNavigationAbort: (hook) => {
-        this.navigationAbortHooks.push(hook);
-      },
-      onRouteSync: (hook) => {
-        this.routeSyncHooks.push(hook);
-      },
-      onAppInstall: (hook) => {
-        this.appInstallHooks.push(hook);
-      },
+      onEnrichLocation: registrar(this.enrichLocationHooks),
+      onAfterResolve: registrar(this.afterResolveHooks),
+      onPrepareNavigation: registrar(this.prepareNavigationHooks),
+      onCompleteNavigation: registrar(this.completeNavigationHooks),
+      onNavigationAbort: registrar(this.navigationAbortHooks),
+      onRouteSync: registrar(this.routeSyncHooks),
+      onAppInstall: registrar(this.appInstallHooks),
       get currentRoute() {
         return deps.getCurrentRoute();
       },
@@ -1237,7 +1214,7 @@ var PluginHookManager = class {
       get paramsManager() {
         return deps.paramsManager;
       },
-      hasPlugin: (name) => this.installedPlugins.has(name)
+      hasPlugin: (name) => this.hasPlugin(name)
     };
     for (const plugin of plugins) {
       this.installedPlugins.add(plugin.name);
@@ -1311,14 +1288,6 @@ var PluginHookManager = class {
 };
 
 // src/router/back-guard.ts
-function getHashPath(hash) {
-  return hash.replace(/^#\/?/, "/").split("?")[0];
-}
-function getH5LocationPath() {
-  const { hash, pathname } = location;
-  if (hash && hash.startsWith("#/")) return getHashPath(hash);
-  return pathname.split("?")[0] || "/";
-}
 var BackGuardManager = class {
   constructor(deps) {
     __publicField(this, "deps", deps);
@@ -1367,11 +1336,18 @@ var BackGuardManager = class {
     this.h5ReturningBack = true;
     this.h5ReturnTarget = targetPath ?? null;
     if (this.h5Timer) clearTimeout(this.h5Timer);
-    this.h5Timer = setTimeout(() => {
-      this.h5ReturningBack = false;
-      this.h5ReturnTarget = null;
+    this.h5Timer = setTimeout(() => this.clearH5Returning(), 500);
+  }
+  /**
+   * 清除 H5 返回进行中标记与兜底定时器
+   */
+  clearH5Returning() {
+    this.h5ReturningBack = false;
+    this.h5ReturnTarget = null;
+    if (this.h5Timer) {
+      clearTimeout(this.h5Timer);
       this.h5Timer = null;
-    }, 500);
+    }
   }
   /**
    * 处理页面 onBackPress 生命周期（由全局 mixin 注入到每个页面）
@@ -1428,14 +1404,7 @@ var BackGuardManager = class {
   handleH5PopState() {
     if (this.h5ReturningBack) {
       this.h5BackUrl = location.href;
-      if (this.h5ReturnTarget && getHashPath(location.hash) === this.h5ReturnTarget) {
-        this.h5ReturningBack = false;
-        this.h5ReturnTarget = null;
-        if (this.h5Timer) {
-          clearTimeout(this.h5Timer);
-          this.h5Timer = null;
-        }
-      }
+      if (this.h5ReturnTarget && getHashPath(location.hash) === this.h5ReturnTarget) this.clearH5Returning();
       return;
     }
     if (this.backGuardRunning) {
@@ -1557,7 +1526,7 @@ var BackGuardManager = class {
     if (typeof config !== "function" || !getPlatform().isIOS) return;
     const value = config(this.deps.getCurrentRoute());
     if (value === "none" || value === "close") {
-      plus.webview.currentWebview()?.setStyle({ popGesture: value });
+      getPlus()?.webview.currentWebview()?.setStyle({ popGesture: value });
     }
   }
 };
@@ -1568,13 +1537,14 @@ var UniRouter = class {
    * @param options - 路由器初始化选项
    */
   constructor(options) {
-    __publicField(this, "routeState", createRouteState());
-    __publicField(this, "guardManager", createGuardManager());
-    __publicField(this, "paramsManager", createParamsManager(false));
-    __publicField(this, "matcher", createRouteMatcher([], true, this.paramsManager));
+    __publicField(this, "routeState");
+    __publicField(this, "guardManager");
+    __publicField(this, "paramsManager");
+    __publicField(this, "matcher");
     __publicField(this, "routeSync");
     __publicField(this, "errorHandlers", []);
-    __publicField(this, "pendingNavigation", null);
+    /** 导航串行队列：所有导航任务按调用顺序依次执行 */
+    __publicField(this, "navigationQueue", Promise.resolve());
     __publicField(this, "pluginHooks");
     __publicField(this, "backGuard");
     this.guardManager = createGuardManager(options.guardTimeout);
@@ -1603,7 +1573,6 @@ var UniRouter = class {
       handleGuardResult: (result, to, from) => this.handleGuardResult(result, to, from, "back", 0, {}),
       onNavigationFailure: (failure, to, from) => this.triggerErrorHandlers(failure, to, from)
     });
-    this.paramsManager.cleanupAll();
     this.initRoute();
   }
   /**
@@ -1627,7 +1596,7 @@ var UniRouter = class {
    * @throws {NavigationFailure} 导航被守卫中止、重复或 API 调用失败时抛出
    */
   push(location2) {
-    return this.performNavigation(location2, "push");
+    return this.enqueueNavigation(() => this.performNavigation(location2, "push"));
   }
   /**
    * 替换当前页面
@@ -1640,7 +1609,7 @@ var UniRouter = class {
    * @throws {NavigationFailure} 导航被守卫中止或 API 调用失败时抛出
    */
   replace(location2) {
-    return this.performNavigation(location2, "replace");
+    return this.enqueueNavigation(() => this.performNavigation(location2, "replace"));
   }
   /**
    * 关闭所有页面并打开目标页面
@@ -1654,7 +1623,7 @@ var UniRouter = class {
    * @throws {NavigationFailure} 导航被守卫中止或 API 调用失败时抛出
    */
   relaunch(location2) {
-    return this.performNavigation(location2, "relaunch");
+    return this.enqueueNavigation(() => this.performNavigation(location2, "relaunch"));
   }
   /**
    * 返回上一页或多级页面
@@ -1662,22 +1631,33 @@ var UniRouter = class {
    * 对应 uni.navigateBack。执行完整的导航守卫链（beforeEach → beforeResolve），
    * 守卫可中止或重定向返回操作。
    *
-   * 注意：物理返回键和浏览器后退不经过路由器，无法被守卫拦截。
-   * 对于原生返回，需依赖 syncRoute() + afterEach 做事后处理。
+   * App 物理返回键 / 导航栏返回与 H5 浏览器后退由 onBeforeBack 守卫链接入，
+   * 小程序原生返回不经过路由器，只能依赖 syncRoute() + afterEach 做事后处理。
    *
-   * @param delta - 返回的页面数，默认为 1
+   * @param delta - 返回的页面数，默认为 1（必须为正整数）
    * @param options - 额外选项（AnimationPlugin 通过模块增强添加 animation 字段）
    * @throws {NavigationFailure} 导航被守卫中止或 API 调用失败时抛出
    */
   async back(delta = 1, options) {
-    if (this.pendingNavigation) {
-      await this.pendingNavigation.catch(() => {
-      });
-    }
+    return this.enqueueNavigation(() => this.executeBack(delta, options));
+  }
+  /**
+   * 执行返回操作（已进入导航队列）
+   *
+   * @param delta - 返回的页面数
+   * @param options - 额外选项
+   * @returns 返回到的目标路由位置
+   */
+  async executeBack(delta, options) {
     if (options && "animation" in options && !this.pluginHooks.hasPlugin("animation")) {
       throw new RouterError("PLUGIN_REQUIRED" /* PLUGIN_REQUIRED */, "AnimationPlugin is required to use animation in back(). Add AnimationPlugin to createRouter({ plugins: [AnimationPlugin] }).");
     }
     const from = this.routeState.getCurrentRoute();
+    if (!Number.isInteger(delta) || delta < 1) {
+      const failure = new NavigationFailure(from, from, "NAVIGATION_CANCELLED" /* NAVIGATION_CANCELLED */, "Cannot go back: delta must be a positive integer");
+      this.triggerErrorHandlers(failure, from, from);
+      return Promise.reject(failure);
+    }
     const pages = getCurrentPages();
     const targetIndex = pages.length - 1 - delta;
     if (targetIndex < 0) {
@@ -1685,9 +1665,7 @@ var UniRouter = class {
       this.triggerErrorHandlers(failure, from, from);
       return Promise.reject(failure);
     }
-    const targetPage = pages[targetIndex];
-    const targetPath = `/${targetPage.route}`;
-    const to = this.matcher.resolve(targetPath);
+    const to = this.matcher.resolve(`/${pages[targetIndex].route}`);
     const pluginData = {};
     const backPass = await this.guardManager.runBeforeBackGuards(to, from);
     if (!backPass) {
@@ -1699,13 +1677,7 @@ var UniRouter = class {
     const beforeResolveResult = await this.guardManager.runBeforeResolveGuards(to, from);
     const handledResolve = this.handleGuardResult(beforeResolveResult, to, from, "back", 0, pluginData);
     if (handledResolve) return handledResolve;
-    const navOptions = {
-      path: to.path,
-      meta: to.meta,
-      query: { ...to.query },
-      // meta.animation 需要 AnimationPlugin（未注册时不生效，与 location.animation 门控一致）
-      animation: this.pluginHooks.hasPlugin("animation") ? to.meta.animation : void 0
-    };
+    const navOptions = this.createNavOptions(to);
     if (options && "animation" in options) {
       pluginData["animation"] = { animation: options.animation };
     }
@@ -1718,11 +1690,10 @@ var UniRouter = class {
       options: navOptions
     };
     this.pluginHooks.prepareNavigation(prepareCtx);
-    const animation = navOptions.animation;
     this.backGuard.setRouterBackRunning(true);
     this.backGuard.beginH5Back(to.path);
     try {
-      await goBack(delta, animation);
+      await goBack(delta, navOptions.animation);
       this.routeSync.syncCurrentRoute();
       this.guardManager.runAfterGuards(to, from);
       return this.routeState.getCurrentRoute();
@@ -1823,11 +1794,7 @@ var UniRouter = class {
    * @returns 用于移除此处理器的函数
    */
   onError(handler) {
-    this.errorHandlers.push(handler);
-    return () => {
-      const index = this.errorHandlers.indexOf(handler);
-      if (index > -1) this.errorHandlers.splice(index, 1);
-    };
+    return addWithCleanup(this.errorHandlers, handler);
   }
   /**
    * 注册路由变化监听器
@@ -1908,11 +1875,8 @@ var UniRouter = class {
     }
     if (result.redirect) {
       const mode = result.mode ?? "relaunch";
-      if (mode === "replace") {
-        return this.replace(result.redirect);
-      } else if (mode === "push") {
-        return this.push(result.redirect);
-      }
+      if (mode === "replace") return this.replace(result.redirect);
+      if (mode === "push") return this.push(result.redirect);
       return this.relaunch(result.redirect);
     }
     return null;
@@ -1920,14 +1884,26 @@ var UniRouter = class {
   /**
    * 安装路由器到 Vue 应用实例
    *
-   * 注册全局属性 `$router` 和 `$route`，并通过 provide/inject 机制
-   * 使组件可以通过 `useRouter()` / `useRoute()` 访问路由器。
+   * 注册全局属性 `$Router` / `$Route`（uni-router 专属，始终可用），
+   * 并在 `$router` / `$route` 未被占用时兼容注册小写别名；
+   * 同时通过 provide/inject 机制使组件可通过 `useRouter()` / `useRoute()` 访问路由器。
    * 同时注入全局 mixin，在每个页面 onShow 时自动调用 syncRoute() 同步路由状态。
    *
    * @param app - Vue 应用实例
    */
   install(app) {
     app.provide(ROUTER_SYMBOL, this);
+    Object.defineProperty(app.config.globalProperties, "$Router", {
+      value: this,
+      writable: true,
+      enumerable: true,
+      configurable: true
+    });
+    Object.defineProperty(app.config.globalProperties, "$Route", {
+      enumerable: true,
+      configurable: true,
+      get: () => this.currentRoute
+    });
     if (!("$router" in app.config.globalProperties)) {
       app.config.globalProperties.$router = this;
     }
@@ -1956,18 +1932,58 @@ var UniRouter = class {
     this.routeState.markReady();
   }
   /**
-   * 根据当前页面栈初始化路由状态
+   * 初始化路由状态
+   *
+   * 页面栈可用时从页面栈同步；H5 冷启动页面栈可能尚未建立，
+   * 此时从当前 URL 还原 path/query，并执行 routeSync hooks 恢复 params。
    */
   initRoute() {
-    if (getPageStackLength() === 0) {
-      this.routeState.initCurrentRoute("/", {}, {});
+    if (getPageStackLength() > 0) {
+      this.routeSync.syncCurrentRoute();
       return;
     }
-    const currentPath = getCurrentPagePath();
-    const config = this.matcher.getRouteConfig(currentPath);
-    const meta = config?.meta ?? {};
-    const query = getCurrentPageQuery();
-    this.routeState.initCurrentRoute(currentPath, meta, query);
+    if (getPlatform().isH5) {
+      const path = getH5LocationPath();
+      const query = getH5LocationQuery();
+      if (path !== "/" || Object.keys(query).length > 0) {
+        this.routeSync.syncFromLocation(path, query);
+        return;
+      }
+    }
+    this.routeState.initCurrentRoute("/", {}, {});
+  }
+  /**
+   * 将导航任务追加到串行队列
+   *
+   * 所有导航（push / replace / relaunch / back）都通过同一队列执行，
+   * 避免守卫链与页面栈操作并发。任务失败不会中断后续队列。
+   *
+   * @param task - 待执行的导航任务
+   * @returns 当前导航任务的 Promise
+   */
+  enqueueNavigation(task) {
+    const run = this.navigationQueue.then(task, task);
+    this.navigationQueue = run.then(
+      () => void 0,
+      () => void 0
+    );
+    return run;
+  }
+  /**
+   * 构建 uni 导航选项
+   *
+   * meta.animation 需要 AnimationPlugin：未注册时不注入，与 location.animation 的 PLUGIN_REQUIRED 门控保持一致。
+   *
+   * @param to - 目标路由
+   * @returns 初始导航选项（query 为可变副本，供插件注入内部 key）
+   */
+  createNavOptions(to) {
+    return {
+      path: to.path,
+      meta: to.meta,
+      query: { ...to.query },
+      animation: this.pluginHooks.hasPlugin("animation") ? to.meta.animation : void 0
+    };
   }
   /**
    * 执行导航流程
@@ -1980,10 +1996,6 @@ var UniRouter = class {
    * @throws {NavigationFailure} 导航失败时抛出
    */
   async performNavigation(location2, mode) {
-    if (this.pendingNavigation) {
-      await this.pendingNavigation.catch(() => {
-      });
-    }
     this.requirePluginForLocation(location2);
     const enrichedLocation = this.pluginHooks.enrichLocation(location2);
     const to = this.matcher.resolve(enrichedLocation);
@@ -1996,16 +2008,7 @@ var UniRouter = class {
       this.triggerErrorHandlers(failure, to, from);
       return Promise.reject(failure);
     }
-    const navigationPromise = this.executeNavigation(to, from, mode, 0, pluginData);
-    this.pendingNavigation = navigationPromise;
-    try {
-      const result = await navigationPromise;
-      return result;
-    } finally {
-      if (this.pendingNavigation === navigationPromise) {
-        this.pendingNavigation = null;
-      }
-    }
+    return this.executeNavigation(to, from, mode, 0, pluginData);
   }
   /**
    * 执行完整的导航流程，包括守卫链和 uni API 调用
@@ -2039,20 +2042,13 @@ var UniRouter = class {
     const toWithSyncedParams = this.applySyncHooks(to);
     this.routeState.setCurrentRoute(toWithSyncedParams);
     try {
-      const queryWithKeys = { ...to.query };
-      const navOptions = {
-        path: to.path,
-        meta: to.meta,
-        query: queryWithKeys,
-        // meta.animation 需要 AnimationPlugin（与 location.animation 的 PLUGIN_REQUIRED 门控保持一致），未注册时不生效
-        animation: this.pluginHooks.hasPlugin("animation") ? to.meta.animation : void 0
-      };
+      const navOptions = this.createNavOptions(to);
       const prepareCtx = {
         to,
         from,
         mode,
         pluginData,
-        query: queryWithKeys,
+        query: navOptions.query,
         options: navOptions
       };
       this.pluginHooks.prepareNavigation(prepareCtx);
@@ -2130,15 +2126,20 @@ var UniRouter = class {
   requirePluginForLocation(location2) {
     if (typeof location2 === "string") return;
     const loc = location2;
-    if ("params" in loc && loc.params && !this.pluginHooks.hasPlugin("params")) {
-      throw new RouterError("PLUGIN_REQUIRED" /* PLUGIN_REQUIRED */, "ParamsPlugin is required to use params. Add ParamsPlugin to createRouter({ plugins: [ParamsPlugin] }).");
-    }
-    if ("events" in loc && loc.events && !this.pluginHooks.hasPlugin("channel")) {
-      throw new RouterError("PLUGIN_REQUIRED" /* PLUGIN_REQUIRED */, "ChannelPlugin is required to use events. Add ChannelPlugin to createRouter({ plugins: [ChannelPlugin] }).");
-    }
-    if ("animation" in loc && loc.animation && !this.pluginHooks.hasPlugin("animation")) {
-      throw new RouterError("PLUGIN_REQUIRED" /* PLUGIN_REQUIRED */, "AnimationPlugin is required to use animation. Add AnimationPlugin to createRouter({ plugins: [AnimationPlugin] }).");
-    }
+    this.requirePlugin(loc.params, "params", "ParamsPlugin is required to use params. Add ParamsPlugin to createRouter({ plugins: [ParamsPlugin] }).");
+    this.requirePlugin(loc.events, "channel", "ChannelPlugin is required to use events. Add ChannelPlugin to createRouter({ plugins: [ChannelPlugin] }).");
+    this.requirePlugin(loc.animation, "animation", "AnimationPlugin is required to use animation. Add AnimationPlugin to createRouter({ plugins: [AnimationPlugin] }).");
+  }
+  /**
+   * 使用了插件功能但未安装对应插件时抛出 PLUGIN_REQUIRED
+   *
+   * @param value - 插件功能对应的入参值，为空表示未使用该功能
+   * @param plugin - 插件名称
+   * @param message - 错误信息
+   */
+  requirePlugin(value, plugin, message) {
+    if (!value || this.pluginHooks.hasPlugin(plugin)) return;
+    throw new RouterError("PLUGIN_REQUIRED" /* PLUGIN_REQUIRED */, message);
   }
   /**
    * 构造导航失败并统一处理：触发 afterEach + 错误处理器，然后 reject
@@ -2187,9 +2188,9 @@ function useRouter() {
 }
 var reactiveRouteMap = /* @__PURE__ */ new WeakMap();
 function getReactiveRoute(router) {
-  let routeRef = reactiveRouteMap.get(router);
-  if (routeRef) return routeRef;
-  routeRef = vue.ref(router.currentRoute);
+  const existing = reactiveRouteMap.get(router);
+  if (existing) return existing;
+  const routeRef = vue.ref(router.currentRoute);
   reactiveRouteMap.set(router, routeRef);
   router.onRouteChange((to) => {
     routeRef.value = to;
@@ -2218,11 +2219,8 @@ function useLink(options) {
   const isActive = vue.computed(() => currentRoute.value.path === route.value.path);
   const isExactActive = vue.computed(() => currentRoute.value.fullPath === route.value.fullPath);
   async function navigate() {
-    if (options.relaunch) {
-      return router.relaunch(options.to);
-    } else if (options.replace) {
-      return router.replace(options.to);
-    }
+    if (options.relaunch) return router.relaunch(options.to);
+    if (options.replace) return router.replace(options.to);
     return router.push(options.to);
   }
   return { route, href, isActive, isExactActive, navigate };
@@ -2233,15 +2231,10 @@ var PLUGIN_DATA_KEY = "params";
 function enrichLocationWithParams(location2, paramsManager) {
   if (typeof location2 === "string") return location2;
   const loc = location2;
-  const hasParams = "params" in loc && loc.params;
-  if (!hasParams || Object.keys(loc.params).length === 0) return location2;
-  const params = loc.params;
+  if (!loc.params || Object.keys(loc.params).length === 0) return location2;
   const persistent = "persistent" in loc ? loc.persistent : void 0;
-  const key = paramsManager.set(params, persistent);
+  const key = paramsManager.set(loc.params, persistent);
   return injectQueryKey(location2, PARAMS_KEY, key);
-}
-function extractParamsKey(location2) {
-  return extractQueryKey(location2, PARAMS_KEY);
 }
 var ParamsPlugin = {
   name: "params",
@@ -2251,11 +2244,9 @@ var ParamsPlugin = {
     if (persistent) {
       paramsManager.setDefaultPersistent(persistent);
     }
-    context.onEnrichLocation((location2) => {
-      return enrichLocationWithParams(location2, paramsManager);
-    });
+    context.onEnrichLocation((location2) => enrichLocationWithParams(location2, paramsManager));
     context.onAfterResolve((enrichedLocation, pluginData) => {
-      const paramsKey = extractParamsKey(enrichedLocation);
+      const paramsKey = extractQueryKey(enrichedLocation, PARAMS_KEY);
       if (paramsKey) {
         pluginData[PLUGIN_DATA_KEY] = { paramsKey };
       }
@@ -2266,31 +2257,27 @@ var ParamsPlugin = {
         ctx.query[PARAMS_KEY] = data.paramsKey;
       }
     });
+    context.onNavigationAbort((pluginData) => {
+      const data = pluginData[PLUGIN_DATA_KEY];
+      if (data?.paramsKey) paramsManager.remove(decodeURIComponent(data.paramsKey));
+    });
     context.onRouteSync((query, params) => {
       const paramsKey = query[PARAMS_KEY];
-      if (paramsKey) {
-        const resolved = paramsManager.peek(decodeURIComponent(paramsKey));
-        if (resolved) {
-          Object.assign(params, resolved);
-        }
-        delete query[PARAMS_KEY];
-      }
+      if (!paramsKey) return;
+      const resolved = paramsManager.peek(decodeURIComponent(paramsKey));
+      if (resolved) Object.assign(params, resolved);
+      delete query[PARAMS_KEY];
     });
   }
 };
 
 // src/plugins/animation/index.ts
 var PLUGIN_DATA_KEY2 = "animation";
-function extractAnimation(location2) {
-  if (typeof location2 === "string") return void 0;
-  if (typeof location2 === "object" && "animation" in location2) return location2.animation;
-  return void 0;
-}
 var AnimationPlugin = {
   name: "animation",
   install(context, _options) {
     context.onAfterResolve((enrichedLocation, pluginData) => {
-      const animation = extractAnimation(enrichedLocation);
+      const animation = readLocationField(enrichedLocation, "animation");
       if (animation) {
         pluginData[PLUGIN_DATA_KEY2] = { animation };
       }
@@ -2308,6 +2295,14 @@ var AnimationPlugin = {
 function wrapEventName(navId, event) {
   return `${NAV_EVENT_PREFIX}:${navId}:${event}`;
 }
+function trackListener(listeners, event, callback) {
+  let set = listeners.get(event);
+  if (!set) {
+    set = /* @__PURE__ */ new Set();
+    listeners.set(event, set);
+  }
+  set.add(callback);
+}
 var UniEventChannel = class {
   constructor(navId) {
     __publicField(this, "navId");
@@ -2321,12 +2316,7 @@ var UniEventChannel = class {
   on(event, callback) {
     if (this.destroyed) return this;
     const name = wrapEventName(this.navId, event);
-    let set = this.listeners.get(event);
-    if (!set) {
-      set = /* @__PURE__ */ new Set();
-      this.listeners.set(event, set);
-    }
-    set.add(callback);
+    trackListener(this.listeners, event, callback);
     uni.$on(name, callback);
     const pending = this.pendingEvents.get(event);
     if (pending) {
@@ -2341,12 +2331,7 @@ var UniEventChannel = class {
       this.listeners.get(event)?.delete(wrapper);
       callback(...args);
     };
-    let set = this.listeners.get(event);
-    if (!set) {
-      set = /* @__PURE__ */ new Set();
-      this.listeners.set(event, set);
-    }
-    set.add(wrapper);
+    trackListener(this.listeners, event, wrapper);
     uni.$once(name, wrapper);
     const pending = this.pendingEvents.get(event);
     if (pending) {
@@ -2426,32 +2411,18 @@ function getOrCreateChannel(navId) {
   return channel;
 }
 var PLUGIN_DATA_KEY3 = "channel";
-function extractEvents(location2) {
-  if (typeof location2 === "string") return void 0;
-  if (typeof location2 === "object" && "events" in location2) return location2.events;
-  return void 0;
-}
-function enrichLocationWithNavId(location2, navId) {
-  return injectQueryKey(location2, NAV_ID_KEY, navId);
-}
-function extractNavId(location2) {
-  return extractQueryKey(location2, NAV_ID_KEY);
-}
 var ChannelPlugin = {
   name: "channel",
   install(context, options) {
     const useUniEventChannel = options.useUniEventChannel ?? false;
     if (useUniEventChannel) {
-      context.onEnrichLocation((location2) => {
-        const navId = generateUniqueId("nav-");
-        return enrichLocationWithNavId(location2, navId);
-      });
+      context.onEnrichLocation((location2) => injectQueryKey(location2, NAV_ID_KEY, generateUniqueId("nav-")));
     }
     context.onAfterResolve((enrichedLocation, pluginData) => {
       if (!useUniEventChannel) return;
-      const navId = extractNavId(enrichedLocation);
+      const navId = extractQueryKey(enrichedLocation, NAV_ID_KEY);
       if (!navId) return;
-      const events = extractEvents(enrichedLocation);
+      const events = readLocationField(enrichedLocation, "events");
       const internalChannel = new UniEventChannel(navId);
       if (events) {
         for (const [event, handler] of Object.entries(events)) {

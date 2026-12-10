@@ -16,7 +16,7 @@ Uni Router 的插件系统遵循以下原则：
 | 插件 | name | 功能 | 对应选项 |
 | --- | --- | --- | --- |
 | `ParamsPlugin` | `'params'` | 页面参数传递（`params`/`persistent`） | `paramsPersistent` |
-| `AnimationPlugin` | `'animation'` | 导航动画（App 端） | — |
+| `AnimationPlugin` | `'animation'` | 导航动画（App 原生 / H5 CSS 过渡，仅 `push` / `back`） | — |
 | `ChannelPlugin` | `'channel'` | 页面间通信 + `usePageChannel()` | `useUniEventChannel` |
 | `InterceptorPlugin` | `'interceptor'` | 拦截 uni 原生导航 API | `interceptUniApi` |
 
@@ -64,12 +64,12 @@ const router = createRouter({
 
 ### 运行时错误
 
-使用插件依赖功能但未注册插件时，路由器抛出 `PLUGIN_REQUIRED` 错误：
+使用插件依赖功能但未注册插件时，路由器抛出 `PLUGIN_REQUIRED` 错误（`RouterError`，而非 `NavigationFailure`，不会进入 `onError`）：
 
 ```ts
 // 未注册 ParamsPlugin
 await router.push({ path: '/detail', params: { id: 123 } })
-// → 抛出 NavigationFailure (PLUGIN_REQUIRED)
+// → 抛出 RouterError (PLUGIN_REQUIRED)
 ```
 
 ### 选项级警告
@@ -121,11 +121,11 @@ if (router.hasPlugin('params')) {
 - `RouteLocationRaw.persistent` — 持久化参数到 storage
 - `RouterOptions.paramsPersistent` — 全局默认持久化
 
-**原理：** 将 params 存入内存 Map，通过 `__params_key` 注入 URL query；目标页面通过 key 从 Map 取出。详见[参数传递](./navigation#特殊用法-params-传递复杂数据)。
+**原理：** 将 params 存入内存 Map 或 storage（取决于 `persistent` / `paramsPersistent`），通过 `__params_key` 注入 URL query；目标页面通过 key 取出。详见[参数传递](./navigation#特殊用法-params-传递复杂数据)。
 
 ### AnimationPlugin
 
-提供 App 端自定义导航动画能力。
+提供自定义导航动画能力：App 端为原生窗口动画，H5 端为 CSS 过渡（仅 `push` / `back` 生效；`replace` / `relaunch` / TabBar `switchTab` 会忽略动画并警告）。
 
 **启用后的功能：**
 - `RouteLocationRaw.animation` — 导航时指定动画
@@ -139,12 +139,12 @@ if (router.hasPlugin('params')) {
 
 **启用后的功能：**
 - `RouteLocationRaw.events` — 监听目标页面事件
-- `NavigationResult.eventChannel` — 与目标页面通信（`useUniEventChannel: true` 时所有导航方式均可用）
+- `NavigationResult.eventChannel` — 与目标页面通信（`useUniEventChannel: true` 时 `push` / `replace` / `relaunch` 可用；`back()` 不返回通道）
 - `usePageChannel()` — 目标页面获取通信通道
 
 **两种模式：**
-- 默认模式：仅 `push` 使用原生 EventChannel
-- `useUniEventChannel: true`：所有导航方式使用内置通信管理器
+- 默认模式：仅 `push` 使用原生 EventChannel（push 到 TabBar 页面时为 `undefined`）
+- `useUniEventChannel: true`：`push` / `replace` / `relaunch` 使用内置通信管理器
 
 详见[页面间通信](./navigation#特殊用法-页面间通信)和[拦截器机制](./interceptor)。
 

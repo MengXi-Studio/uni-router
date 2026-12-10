@@ -19,7 +19,7 @@ Returns a reactive reference (`Ref<RouteLocation>`) to the current [`RouteLocati
 ::: tip Reactivity principle
 `useRoute()` returns a reactive reference that automatically updates when the route changes. The same router instance shares the same reactive ref, ensuring all components get consistent route state.
 
-Underlying implementation: the router maintains a `ref<RouteLocation>` internally, updates it on every navigation completion or state sync, and all `useRoute()` calls return the same ref.
+Underlying implementation: the composable module keeps a `WeakMap<Router, Ref<RouteLocation>>`; the first `useRoute()` call for a router instance creates the `ref` and subscribes to `router.onRouteChange`. All subsequent `useRoute()` calls for the same router instance reuse that ref, which the subscription updates when the route changes.
 :::
 
 ## Call Constraints

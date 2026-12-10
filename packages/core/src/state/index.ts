@@ -1,5 +1,5 @@
 import type { RouteLocation, RouteMeta } from '@/types/route'
-import { buildFullPath, createRouteLocation, createStartLocation } from '@/utils'
+import { addWithCleanup, buildFullPath, createRouteLocation, createStartLocation } from '@/utils'
 import { DEFAULT_READY_TIMEOUT } from '@/constants'
 import type { RouteChangeListener } from './type'
 
@@ -20,8 +20,8 @@ const START_LOCATION: RouteLocation = createStartLocation()
 export function createRouteState(readyTimeout: number = DEFAULT_READY_TIMEOUT) {
 	let currentRoute: RouteLocation = START_LOCATION
 	let ready = false
-	const readyResolvers: Array<() => void> = []
-	const readyRejecters: Array<(reason: Error) => void> = []
+	/** 等待路由器就绪的回调集合，就绪或超时时统一清空 */
+	const readyCallbacks: Array<{ resolve: () => void; reject: (reason: Error) => void }> = []
 	const listeners: RouteChangeListener[] = []
 	let readyTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -58,6 +58,15 @@ export function createRouteState(readyTimeout: number = DEFAULT_READY_TIMEOUT) {
 	}
 
 	/**
+	 * 清除就绪超时定时器
+	 */
+	function clearReadyTimer(): void {
+		if (!readyTimer) return
+		clearTimeout(readyTimer)
+		readyTimer = null
+	}
+
+	/**
 	 * 将路由器标记为就绪状态，并 resolve 所有等待中的 onReady Promise
 	 *
 	 * 仅在 install() 时调用，确保 isReady() 回调在所有插件安装完成后执行。
@@ -65,15 +74,11 @@ export function createRouteState(readyTimeout: number = DEFAULT_READY_TIMEOUT) {
 	function markReady(): void {
 		if (ready) return
 		ready = true
-		if (readyTimer) {
-			clearTimeout(readyTimer)
-			readyTimer = null
-		}
-		for (const resolve of readyResolvers) {
+		clearReadyTimer()
+		for (const { resolve } of readyCallbacks) {
 			resolve()
 		}
-		readyResolvers.length = 0
-		readyRejecters.length = 0
+		readyCallbacks.length = 0
 	}
 
 	/**
@@ -110,21 +115,19 @@ export function createRouteState(readyTimeout: number = DEFAULT_READY_TIMEOUT) {
 	function onReady(): Promise<void> {
 		if (ready) return Promise.resolve()
 		return new Promise<void>((resolve, reject) => {
-			readyResolvers.push(resolve)
-			readyRejecters.push(reject)
+			readyCallbacks.push({ resolve, reject })
 
-			if (readyTimeout > 0 && !readyTimer) {
-				readyTimer = setTimeout(() => {
-					if (ready) return
-					const error = new Error(`[uni-router] Router isReady() timed out after ${readyTimeout}ms. The router was not initialized properly.`)
-					for (const rejecter of readyRejecters) {
-						rejecter(error)
-					}
-					readyResolvers.length = 0
-					readyRejecters.length = 0
-					readyTimer = null
-				}, readyTimeout)
-			}
+			// 兜底超时：避免初始化异常时 await router.isReady() 永久挂起
+			if (readyTimeout <= 0 || readyTimer) return
+			readyTimer = setTimeout(() => {
+				if (ready) return
+				const error = new Error(`[uni-router] Router isReady() timed out after ${readyTimeout}ms. The router was not initialized properly.`)
+				for (const callback of readyCallbacks) {
+					callback.reject(error)
+				}
+				readyCallbacks.length = 0
+				readyTimer = null
+			}, readyTimeout)
 		})
 	}
 
@@ -134,11 +137,7 @@ export function createRouteState(readyTimeout: number = DEFAULT_READY_TIMEOUT) {
 	 * @returns 用于移除此监听器的函数
 	 */
 	function onRouteChange(listener: RouteChangeListener): () => void {
-		listeners.push(listener)
-		return () => {
-			const index = listeners.indexOf(listener)
-			if (index > -1) listeners.splice(index, 1)
-		}
+		return addWithCleanup(listeners, listener)
 	}
 
 	return {

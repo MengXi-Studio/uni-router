@@ -2,34 +2,8 @@ import type { RouteLocation } from '@/types'
 import { RouterErrorCode } from '@/enums'
 import { NavigationFailure } from '@/errors'
 import { goBack } from '@/navigation'
-import { getPlatform } from '@/utils'
+import { getHashPath, getH5LocationPath, getPlatform, getPlus } from '@/utils'
 import type { BackGuardDeps } from './type'
-
-/**
- * 从 location.hash 提取规范化页面路径
- *
- * `'#/pages/test/test'` → `'/pages/test/test'`（移除 query）
- *
- * @param hash - location.hash 值
- * @returns 规范化后的页面路径
- */
-function getHashPath(hash: string): string {
-	return hash.replace(/^#\/?/, '/').split('?')[0]
-}
-
-/**
- * 从当前地址解析页面路径
- *
- * hash 模式（默认）：`'#/pages/test/test?x=1'` → `'/pages/test/test'`
- * history 模式：`'/pages/test/test?x=1'` → `'/pages/test/test'`
- *
- * @returns 移除 query 后的页面路径，根路径为 `'/'`
- */
-function getH5LocationPath(): string {
-	const { hash, pathname } = location
-	if (hash && hash.startsWith('#/')) return getHashPath(hash)
-	return pathname.split('?')[0] || '/'
-}
 
 /**
  * 返回守卫管理器
@@ -95,11 +69,19 @@ export class BackGuardManager {
 		this.h5ReturnTarget = targetPath ?? null
 		if (this.h5Timer) clearTimeout(this.h5Timer)
 		// 兜底复位：即使未到达目标页，时间窗口结束也自动清除标记，避免永久残留
-		this.h5Timer = setTimeout(() => {
-			this.h5ReturningBack = false
-			this.h5ReturnTarget = null
+		this.h5Timer = setTimeout(() => this.clearH5Returning(), 500)
+	}
+
+	/**
+	 * 清除 H5 返回进行中标记与兜底定时器
+	 */
+	private clearH5Returning(): void {
+		this.h5ReturningBack = false
+		this.h5ReturnTarget = null
+		if (this.h5Timer) {
+			clearTimeout(this.h5Timer)
 			this.h5Timer = null
-		}, 500)
+		}
 	}
 
 	/**
@@ -170,14 +152,7 @@ export class BackGuardManager {
 		// 否则由时间窗口兜底复位。防止自身导航被误判为外部后退。
 		if (this.h5ReturningBack) {
 			this.h5BackUrl = location.href
-			if (this.h5ReturnTarget && getHashPath(location.hash) === this.h5ReturnTarget) {
-				this.h5ReturningBack = false
-				this.h5ReturnTarget = null
-				if (this.h5Timer) {
-					clearTimeout(this.h5Timer)
-					this.h5Timer = null
-				}
-			}
+			if (this.h5ReturnTarget && getHashPath(location.hash) === this.h5ReturnTarget) this.clearH5Returning()
 			return
 		}
 
@@ -329,7 +304,7 @@ export class BackGuardManager {
 		if (typeof config !== 'function' || !getPlatform().isIOS) return
 		const value = config(this.deps.getCurrentRoute())
 		if (value === 'none' || value === 'close') {
-			plus.webview.currentWebview()?.setStyle({ popGesture: value })
+			getPlus()?.webview.currentWebview()?.setStyle({ popGesture: value })
 		}
 	}
 }

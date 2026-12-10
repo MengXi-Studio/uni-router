@@ -80,7 +80,7 @@ declare global {
 	 * HTML5+ 全局对象（仅 App 平台存在）
 	 *
 	 * 用于访问 plus.webview 等原生能力。业务代码在非 App 平台运行时不存在此对象，
-	 * 访问前需通过 `typeof plus === 'undefined'` 判断。
+	 * 建议通过 `globalThis.plus` 读取（核心内部使用 `getPlus()`），避免编译器报未定义。
 	 */
 	const plus: {
 		webview: {

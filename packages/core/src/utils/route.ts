@@ -47,6 +47,21 @@ export function injectQueryKey(location: RouteLocationRaw, key: string, value: s
 }
 
 /**
+ * 读取路由位置对象上的插件扩展字段（animation / events 等）
+ *
+ * matcher.resolve() 会丢弃这些扩展字段，因此插件需要在解析前从原始路由位置读取。
+ * 字符串形式的路由位置不含扩展字段，返回 undefined。
+ *
+ * @param location - 原始路由位置
+ * @param key - 扩展字段名
+ * @returns 字段值，不存在时返回 undefined
+ */
+export function readLocationField<T>(location: RouteLocationRaw, key: string): T | undefined {
+	if (typeof location === 'string') return undefined
+	return (location as Record<string, any>)[key] as T | undefined
+}
+
+/**
  * 从路由位置的 query 中提取指定 key 的值
  *
  * 字符串形式的路由位置不含 query，返回 undefined。

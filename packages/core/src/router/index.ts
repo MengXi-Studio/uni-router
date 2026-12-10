@@ -1,23 +1,23 @@
-import type { RouteConfig, RouteLocation, RouteLocationRaw, RouteMeta, NavigationAnimation, NavigationResult, EventChannel, Router, RouterOnError, RouterOptions, GuardRouteOptions, UniApiError } from '@/types'
+import type { RouteConfig, RouteLocation, RouteLocationRaw, NavigationAnimation, NavigationResult, EventChannel, Router, RouterOnError, RouterOptions, GuardRouteOptions, UniApiError } from '@/types'
 import type { NavigationPrepareContext, NavigationCompleteContext } from '@/types/plugin'
 import type { App } from 'vue'
 import { RouterErrorCode } from '@/enums'
 import { MAX_REDIRECT_DEPTH, ROUTER_SYMBOL } from '@/constants'
 import { NavigationFailure, RouterError, isUniApiError } from '@/errors'
-import { createGuardManager, type GuardResult } from '@/guard'
+import { createGuardManager, type GuardManager, type GuardResult } from '@/guard'
 import { navigateTo, replaceTo, relaunchTo, goBack } from '@/navigation'
 import type { UniNavigationOptions } from '@/navigation'
-import { getPageStackLength, getCurrentPagePath, getCurrentPageQuery } from '@/navigation/context'
+import { getPageStackLength } from '@/navigation/context'
 import { createRouteState } from '@/state'
-import { createRouteMatcher } from '@/matcher'
+import { createRouteMatcher, type RouteMatcher } from '@/matcher'
 import { createParamsManager } from '@/plugins/params/params-manager'
 import type { ParamsManager } from '@/plugins/params/type'
-import { buildFullPath, createRouteLocation, getPlatform } from '@/utils'
+import { addWithCleanup, buildFullPath, createRouteLocation, getH5LocationPath, getH5LocationQuery, getPlatform } from '@/utils'
 import { isSameRouteLocation } from './location'
 import { createRouteSync } from './sync'
 import { PluginHookManager } from './plugin-hooks'
 import { BackGuardManager } from './back-guard'
-import type { RouteSync } from './type'
+import type { RouteSync, RouteState } from './type'
 
 /**
  * uni-app 路由器实现类
@@ -29,13 +29,14 @@ import type { RouteSync } from './type'
  * 核心仅提供基础导航能力，所有扩展功能通过插件注册的 hook 实现。
  */
 class UniRouter implements Router {
-	private routeState = createRouteState()
-	private guardManager = createGuardManager()
-	private paramsManager: ParamsManager = createParamsManager(false)
-	private matcher = createRouteMatcher([], true, this.paramsManager)
+	private routeState: RouteState
+	private guardManager: GuardManager
+	private paramsManager: ParamsManager
+	private matcher: RouteMatcher
 	private routeSync!: RouteSync
 	private errorHandlers: RouterOnError[] = []
-	private pendingNavigation: Promise<NavigationResult | RouteLocation | void> | null = null
+	/** 导航串行队列：所有导航任务按调用顺序依次执行 */
+	private navigationQueue: Promise<unknown> = Promise.resolve()
 	private pluginHooks: PluginHookManager
 	private backGuard: BackGuardManager
 
@@ -76,9 +77,8 @@ class UniRouter implements Router {
 			onNavigationFailure: (failure, to, from) => this.triggerErrorHandlers(failure, to, from)
 		})
 
-		// 路由器初始化时清理所有残留 params（上次运行可能残留 storage 数据）
-		this.paramsManager.cleanupAll()
-
+		// 不在此处 cleanupAll：H5 刷新后当前 URL 的 __params_key 仍需从 storage 还原。
+		// 失效 params 由 routeSync 的 cleanupStale 与 peek 的惰性读取负责清理。
 		this.initRoute()
 	}
 
@@ -104,7 +104,7 @@ class UniRouter implements Router {
 	 * @throws {NavigationFailure} 导航被守卫中止、重复或 API 调用失败时抛出
 	 */
 	push(location: RouteLocationRaw): Promise<NavigationResult> {
-		return this.performNavigation(location, 'push')
+		return this.enqueueNavigation(() => this.performNavigation(location, 'push'))
 	}
 
 	/**
@@ -118,7 +118,7 @@ class UniRouter implements Router {
 	 * @throws {NavigationFailure} 导航被守卫中止或 API 调用失败时抛出
 	 */
 	replace(location: RouteLocationRaw): Promise<NavigationResult> {
-		return this.performNavigation(location, 'replace')
+		return this.enqueueNavigation(() => this.performNavigation(location, 'replace'))
 	}
 
 	/**
@@ -133,7 +133,7 @@ class UniRouter implements Router {
 	 * @throws {NavigationFailure} 导航被守卫中止或 API 调用失败时抛出
 	 */
 	relaunch(location: RouteLocationRaw): Promise<NavigationResult> {
-		return this.performNavigation(location, 'relaunch')
+		return this.enqueueNavigation(() => this.performNavigation(location, 'relaunch'))
 	}
 
 	/**
@@ -142,25 +142,38 @@ class UniRouter implements Router {
 	 * 对应 uni.navigateBack。执行完整的导航守卫链（beforeEach → beforeResolve），
 	 * 守卫可中止或重定向返回操作。
 	 *
-	 * 注意：物理返回键和浏览器后退不经过路由器，无法被守卫拦截。
-	 * 对于原生返回，需依赖 syncRoute() + afterEach 做事后处理。
+	 * App 物理返回键 / 导航栏返回与 H5 浏览器后退由 onBeforeBack 守卫链接入，
+	 * 小程序原生返回不经过路由器，只能依赖 syncRoute() + afterEach 做事后处理。
 	 *
-	 * @param delta - 返回的页面数，默认为 1
+	 * @param delta - 返回的页面数，默认为 1（必须为正整数）
 	 * @param options - 额外选项（AnimationPlugin 通过模块增强添加 animation 字段）
 	 * @throws {NavigationFailure} 导航被守卫中止或 API 调用失败时抛出
 	 */
 	async back(delta: number = 1, options?: Record<string, any>): Promise<RouteLocation> {
-		// 等待前一次导航完成（无论成功或失败），避免并发导航
-		if (this.pendingNavigation) {
-			await this.pendingNavigation.catch(() => {})
-		}
+		return this.enqueueNavigation(() => this.executeBack(delta, options))
+	}
 
+	/**
+	 * 执行返回操作（已进入导航队列）
+	 *
+	 * @param delta - 返回的页面数
+	 * @param options - 额外选项
+	 * @returns 返回到的目标路由位置
+	 */
+	private async executeBack(delta: number, options?: Record<string, any>): Promise<RouteLocation> {
 		// 检查用户是否使用了动画但未安装 AnimationPlugin
 		if (options && 'animation' in options && !this.pluginHooks.hasPlugin('animation')) {
 			throw new RouterError(RouterErrorCode.PLUGIN_REQUIRED, 'AnimationPlugin is required to use animation in back(). Add AnimationPlugin to createRouter({ plugins: [AnimationPlugin] }).')
 		}
 
 		const from = this.routeState.getCurrentRoute()
+
+		// 校验返回层数，避免非法值访问越界页面
+		if (!Number.isInteger(delta) || delta < 1) {
+			const failure = new NavigationFailure(from, from, RouterErrorCode.NAVIGATION_CANCELLED, 'Cannot go back: delta must be a positive integer')
+			this.triggerErrorHandlers(failure, from, from)
+			return Promise.reject(failure)
+		}
 
 		// 计算目标页面
 		const pages = getCurrentPages()
@@ -171,9 +184,7 @@ class UniRouter implements Router {
 			return Promise.reject(failure)
 		}
 
-		const targetPage = pages[targetIndex]
-		const targetPath = `/${targetPage.route}`
-		const to = this.matcher.resolve(targetPath)
+		const to = this.matcher.resolve(`/${pages[targetIndex].route}`)
 
 		// 插件数据（back 模式不经过 enrichLocation/afterResolve，pluginData 为空）
 		const pluginData: Record<string, any> = {}
@@ -194,13 +205,7 @@ class UniRouter implements Router {
 		if (handledResolve) return handledResolve as unknown as Promise<RouteLocation>
 
 		// 调用 prepareNavigation hooks（插件修改 navOptions，如 AnimationPlugin 注入动画）
-		const navOptions: UniNavigationOptions = {
-			path: to.path,
-			meta: to.meta,
-			query: { ...to.query },
-			// meta.animation 需要 AnimationPlugin（未注册时不生效，与 location.animation 门控一致）
-			animation: this.pluginHooks.hasPlugin('animation') ? to.meta.animation : undefined
-		}
+		const navOptions = this.createNavOptions(to)
 
 		// 将 back() 的 options 中的 animation 注入 pluginData，供 AnimationPlugin 读取
 		if (options && 'animation' in options) {
@@ -217,15 +222,13 @@ class UniRouter implements Router {
 		}
 		this.pluginHooks.prepareNavigation(prepareCtx)
 
-		const animation = navOptions.animation
-
 		// 守卫通过，执行返回
 		// 置位 backGuardRunning：执行 goBack 时会再次触发 onBackPress，据此放行避免递归
 		this.backGuard.setRouterBackRunning(true)
 		// H5：标记返回进行中（记录目标页），goBack 产生的 popstate 由返回守卫放行，避免死循环
 		this.backGuard.beginH5Back(to.path)
 		try {
-			await goBack(delta, animation)
+			await goBack(delta, navOptions.animation)
 			this.routeSync.syncCurrentRoute()
 			this.guardManager.runAfterGuards(to, from)
 			return this.routeState.getCurrentRoute()
@@ -336,11 +339,7 @@ class UniRouter implements Router {
 	 * @returns 用于移除此处理器的函数
 	 */
 	onError(handler: RouterOnError): () => void {
-		this.errorHandlers.push(handler)
-		return () => {
-			const index = this.errorHandlers.indexOf(handler)
-			if (index > -1) this.errorHandlers.splice(index, 1)
-		}
+		return addWithCleanup(this.errorHandlers, handler)
 	}
 
 	/**
@@ -435,12 +434,10 @@ class UniRouter implements Router {
 		}
 
 		if (result.redirect) {
+			// 冷启动场景下页面已加载，重定向默认使用 relaunch 重置页面栈
 			const mode = result.mode ?? 'relaunch'
-			if (mode === 'replace') {
-				return this.replace(result.redirect)
-			} else if (mode === 'push') {
-				return this.push(result.redirect) as Promise<RouteLocation>
-			}
+			if (mode === 'replace') return this.replace(result.redirect)
+			if (mode === 'push') return this.push(result.redirect) as Promise<RouteLocation>
 			return this.relaunch(result.redirect)
 		}
 
@@ -450,8 +447,9 @@ class UniRouter implements Router {
 	/**
 	 * 安装路由器到 Vue 应用实例
 	 *
-	 * 注册全局属性 `$router` 和 `$route`，并通过 provide/inject 机制
-	 * 使组件可以通过 `useRouter()` / `useRoute()` 访问路由器。
+	 * 注册全局属性 `$Router` / `$Route`（uni-router 专属，始终可用），
+	 * 并在 `$router` / `$route` 未被占用时兼容注册小写别名；
+	 * 同时通过 provide/inject 机制使组件可通过 `useRouter()` / `useRoute()` 访问路由器。
 	 * 同时注入全局 mixin，在每个页面 onShow 时自动调用 syncRoute() 同步路由状态。
 	 *
 	 * @param app - Vue 应用实例
@@ -460,7 +458,21 @@ class UniRouter implements Router {
 		// 通过 provide/inject 机制提供路由器
 		app.provide(ROUTER_SYMBOL, this)
 
-		// 仅在 $router 和 $route 未被定义时设置全局属性
+		// $Router / $Route 是 uni-router 专属别名，始终注册，避免 H5 平台内置的
+		// vue-router 占用 $router / $route 后导致本路由器无法通过 Options API 访问。
+		Object.defineProperty(app.config.globalProperties, '$Router', {
+			value: this,
+			writable: true,
+			enumerable: true,
+			configurable: true
+		})
+		Object.defineProperty(app.config.globalProperties, '$Route', {
+			enumerable: true,
+			configurable: true,
+			get: () => this.currentRoute
+		})
+
+		// 兼容既有用法：仅在 $router / $route 未被占用时设置（H5 可能被 vue-router 占用）
 		if (!('$router' in app.config.globalProperties)) {
 			app.config.globalProperties.$router = this
 		}
@@ -501,19 +513,62 @@ class UniRouter implements Router {
 	}
 
 	/**
-	 * 根据当前页面栈初始化路由状态
+	 * 初始化路由状态
+	 *
+	 * 页面栈可用时从页面栈同步；H5 冷启动页面栈可能尚未建立，
+	 * 此时从当前 URL 还原 path/query，并执行 routeSync hooks 恢复 params。
 	 */
 	private initRoute(): void {
-		if (getPageStackLength() === 0) {
-			this.routeState.initCurrentRoute('/', {}, {})
+		if (getPageStackLength() > 0) {
+			this.routeSync.syncCurrentRoute()
 			return
 		}
-		const currentPath = getCurrentPagePath()
-		const config = this.matcher.getRouteConfig(currentPath)
-		const meta: RouteMeta = config?.meta ?? {}
-		const query = getCurrentPageQuery()
 
-		this.routeState.initCurrentRoute(currentPath, meta, query)
+		if (getPlatform().isH5) {
+			const path = getH5LocationPath()
+			const query = getH5LocationQuery()
+			if (path !== '/' || Object.keys(query).length > 0) {
+				this.routeSync.syncFromLocation(path, query)
+				return
+			}
+		}
+
+		this.routeState.initCurrentRoute('/', {}, {})
+	}
+
+	/**
+	 * 将导航任务追加到串行队列
+	 *
+	 * 所有导航（push / replace / relaunch / back）都通过同一队列执行，
+	 * 避免守卫链与页面栈操作并发。任务失败不会中断后续队列。
+	 *
+	 * @param task - 待执行的导航任务
+	 * @returns 当前导航任务的 Promise
+	 */
+	private enqueueNavigation<T>(task: () => Promise<T>): Promise<T> {
+		const run = this.navigationQueue.then(task, task)
+		this.navigationQueue = run.then(
+			() => undefined,
+			() => undefined
+		)
+		return run
+	}
+
+	/**
+	 * 构建 uni 导航选项
+	 *
+	 * meta.animation 需要 AnimationPlugin：未注册时不注入，与 location.animation 的 PLUGIN_REQUIRED 门控保持一致。
+	 *
+	 * @param to - 目标路由
+	 * @returns 初始导航选项（query 为可变副本，供插件注入内部 key）
+	 */
+	private createNavOptions(to: RouteLocation): UniNavigationOptions {
+		return {
+			path: to.path,
+			meta: to.meta,
+			query: { ...to.query },
+			animation: this.pluginHooks.hasPlugin('animation') ? to.meta.animation : undefined
+		}
 	}
 
 	/**
@@ -527,11 +582,6 @@ class UniRouter implements Router {
 	 * @throws {NavigationFailure} 导航失败时抛出
 	 */
 	private async performNavigation(location: RouteLocationRaw, mode: 'push' | 'replace' | 'relaunch'): Promise<NavigationResult> {
-		// 等待前一次导航完成
-		if (this.pendingNavigation) {
-			await this.pendingNavigation.catch(() => {})
-		}
-
 		// 检查用户是否使用了插件功能但未安装对应插件
 		this.requirePluginForLocation(location)
 
@@ -555,17 +605,7 @@ class UniRouter implements Router {
 			return Promise.reject(failure)
 		}
 
-		const navigationPromise = this.executeNavigation(to, from, mode, 0, pluginData)
-		this.pendingNavigation = navigationPromise
-
-		try {
-			const result = await navigationPromise
-			return result
-		} finally {
-			if (this.pendingNavigation === navigationPromise) {
-				this.pendingNavigation = null
-			}
-		}
+		return this.executeNavigation(to, from, mode, 0, pluginData)
 	}
 
 	/**
@@ -609,23 +649,14 @@ class UniRouter implements Router {
 		this.routeState.setCurrentRoute(toWithSyncedParams)
 
 		try {
-			// 构建 navigation 选项
-			const queryWithKeys: Record<string, string> = { ...to.query }
-			const navOptions: UniNavigationOptions = {
-				path: to.path,
-				meta: to.meta,
-				query: queryWithKeys,
-				// meta.animation 需要 AnimationPlugin（与 location.animation 的 PLUGIN_REQUIRED 门控保持一致），未注册时不生效
-				animation: this.pluginHooks.hasPlugin('animation') ? to.meta.animation : undefined
-			}
-
-			// 调用 prepareNavigation hooks（插件修改 query 和 navOptions）
+			// 构建 navigation 选项，并调用 prepareNavigation hooks（插件修改 query 和 navOptions）
+			const navOptions = this.createNavOptions(to)
 			const prepareCtx: NavigationPrepareContext = {
 				to,
 				from,
 				mode,
 				pluginData,
-				query: queryWithKeys,
+				query: navOptions.query!,
 				options: navOptions
 			}
 			this.pluginHooks.prepareNavigation(prepareCtx)
@@ -692,16 +723,14 @@ class UniRouter implements Router {
 		}
 
 		if (result.redirect) {
-			// 重定向时对新的 location 执行 enrichLocation hooks
+			// 重定向时对新的 location 重新执行 enrichLocation / afterResolve hooks
 			const enrichedRedirect = this.pluginHooks.enrichLocation(result.redirect)
-
 			const redirectTarget = this.matcher.resolve(enrichedRedirect)
 
-			// 对重定向的 enrichedLocation 执行 afterResolve hooks
 			const redirectPluginData = { ...pluginData }
 			this.pluginHooks.afterResolve(enrichedRedirect, redirectPluginData)
 
-			// 重定向方式：守卫指定优先，否则沿用原始导航方式
+			// 重定向方式：守卫指定优先，否则沿用原始导航方式（back 无对应方式，回退为 relaunch）
 			const redirectMode = result.mode ?? (mode === 'back' ? 'relaunch' : mode)
 			return this.executeNavigation(redirectTarget, from, redirectMode, redirectDepth + 1, redirectPluginData)
 		}
@@ -734,17 +763,21 @@ class UniRouter implements Router {
 		if (typeof location === 'string') return
 		const loc = location as Record<string, any>
 
-		if ('params' in loc && loc.params && !this.pluginHooks.hasPlugin('params')) {
-			throw new RouterError(RouterErrorCode.PLUGIN_REQUIRED, 'ParamsPlugin is required to use params. Add ParamsPlugin to createRouter({ plugins: [ParamsPlugin] }).')
-		}
+		this.requirePlugin(loc.params, 'params', 'ParamsPlugin is required to use params. Add ParamsPlugin to createRouter({ plugins: [ParamsPlugin] }).')
+		this.requirePlugin(loc.events, 'channel', 'ChannelPlugin is required to use events. Add ChannelPlugin to createRouter({ plugins: [ChannelPlugin] }).')
+		this.requirePlugin(loc.animation, 'animation', 'AnimationPlugin is required to use animation. Add AnimationPlugin to createRouter({ plugins: [AnimationPlugin] }).')
+	}
 
-		if ('events' in loc && loc.events && !this.pluginHooks.hasPlugin('channel')) {
-			throw new RouterError(RouterErrorCode.PLUGIN_REQUIRED, 'ChannelPlugin is required to use events. Add ChannelPlugin to createRouter({ plugins: [ChannelPlugin] }).')
-		}
-
-		if ('animation' in loc && loc.animation && !this.pluginHooks.hasPlugin('animation')) {
-			throw new RouterError(RouterErrorCode.PLUGIN_REQUIRED, 'AnimationPlugin is required to use animation. Add AnimationPlugin to createRouter({ plugins: [AnimationPlugin] }).')
-		}
+	/**
+	 * 使用了插件功能但未安装对应插件时抛出 PLUGIN_REQUIRED
+	 *
+	 * @param value - 插件功能对应的入参值，为空表示未使用该功能
+	 * @param plugin - 插件名称
+	 * @param message - 错误信息
+	 */
+	private requirePlugin(value: unknown, plugin: string, message: string): void {
+		if (!value || this.pluginHooks.hasPlugin(plugin)) return
+		throw new RouterError(RouterErrorCode.PLUGIN_REQUIRED, message)
 	}
 
 	/**

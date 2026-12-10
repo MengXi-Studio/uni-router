@@ -17,3 +17,16 @@ export interface PlatformInfo {
 	/** 系统名称：'ios' | 'android' 等 */
 	osName: string
 }
+
+/**
+ * HTML5+ 全局对象的最小结构（仅 App 平台存在）
+ *
+ * 核心只需要在 iOS 上设置 Webview 的 popGesture，因此只声明这部分能力。
+ */
+export interface PlusGlobal {
+	webview: {
+		currentWebview(): {
+			setStyle(style: Record<string, unknown>): void
+		} | null
+	}
+}

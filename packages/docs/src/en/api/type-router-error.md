@@ -1,6 +1,11 @@
 # RouterError
 
-Router error type, encapsulating various errors that occur during routing/navigation. Can be caught globally via `router.onError`, or handled locally via `try-catch`.
+Router error type, encapsulating various errors that occur during routing/navigation.
+
+There are two catching paths:
+
+- **Navigation failures** (guard abort / cancel, duplicate navigation, uni API failure) are actually `NavigationFailure` instances: they are reported to `router.onError` and also reject the navigation Promise
+- **Entry validation errors** (`ROUTE_NOT_FOUND`, `PLUGIN_REQUIRED`, `SETUP_ERROR`) are thrown directly on the navigation Promise and **never reach `onError`**; only `try-catch` can handle them
 
 ## Type Definition
 
@@ -63,9 +68,11 @@ class NavigationFailure extends RouterError {
 | `cause` | `UniApiError \| undefined` | Original error cause, only present for `NAVIGATION_API_ERROR` |
 
 ```ts
+import { isNavigationFailure, RouterErrorCode } from '@meng-xi/uni-router'
+
 router.onError((err) => {
-  if (err.code === RouterErrorCode.NAVIGATION_API_ERROR) {
-    // err is a NavigationFailure, can access to/from/cause
+  // onError declares RouterError; navigation failures are NavigationFailure at runtime, narrow first
+  if (isNavigationFailure(err, RouterErrorCode.NAVIGATION_API_ERROR)) {
     console.error(`Failed from ${err.from.fullPath} to ${err.to.fullPath}`)
     console.error('Failed API:', err.cause?.api)
     console.error('Original error:', err.cause?.cause.errMsg)
@@ -113,13 +120,13 @@ Error code enum, 7 in total:
 
 | Error Code | Description | Trigger Scenario | Recoverable |
 | --- | --- | --- | --- |
-| `NAVIGATION_ABORTED` | Navigation aborted by guard | Guard `return false` | Yes |
-| `NAVIGATION_CANCELLED` | Navigation cancelled | Guard timeout/exception, redirect limit, insufficient stack | Yes |
+| `NAVIGATION_ABORTED` | Navigation aborted by guard | Guard `return false`, `onBeforeBack` returning `false` | Yes |
+| `NAVIGATION_CANCELLED` | Navigation cancelled | Guard timeout/exception, redirect limit, insufficient stack, invalid `back(delta)` | Yes |
 | `NAVIGATION_DUPLICATED` | Duplicate navigation | `push` to the page already on | Yes |
 | `ROUTE_NOT_FOUND` | Route not found | Using an undefined named route in strict mode | Yes |
 | `NAVIGATION_API_ERROR` | uni API call failed | `uni.navigateTo` etc. failed (e.g., stack overflow) | Yes |
 | `PLUGIN_REQUIRED` | Plugin not registered | Using a plugin-provided feature without registering the corresponding plugin | Yes |
-| `SETUP_ERROR` | Initialization/usage error | `useRouter()` called outside setup | No |
+| `SETUP_ERROR` | Initialization/usage error | `useRouter()` called outside setup, or `app.use(router)` was never called | No |
 
 ::: tip Error Code Checking
 It's recommended to use `RouterErrorCode` constants instead of hardcoded strings to avoid typos:
@@ -137,9 +144,11 @@ if (err.code === RouterErrorCode.NAVIGATION_DUPLICATED) {
 
 ### router.onError (Global)
 
-Register a global error handler to catch all navigation errors:
+Register a global error handler; it receives failures from the navigation flow (all `NavigationFailure`):
 
 ```ts
+import { isNavigationFailure, RouterErrorCode } from '@meng-xi/uni-router'
+
 const remove = router.onError((err, to, from) => {
   console.error('[Navigation Error]', {
     code: err.code,
@@ -149,12 +158,10 @@ const remove = router.onError((err, to, from) => {
   })
 
   switch (err.code) {
-    case RouterErrorCode.ROUTE_NOT_FOUND:
-      uni.showToast({ title: 'Page does not exist', icon: 'none' })
-      break
     case RouterErrorCode.NAVIGATION_API_ERROR:
       uni.showToast({ title: 'Navigation failed', icon: 'none' })
-      console.error('Original error:', err.cause)
+      // Declared as RouterError; narrow before reading NavigationFailure.cause
+      if (isNavigationFailure(err)) console.error('Original error:', err.cause)
       break
     case RouterErrorCode.NAVIGATION_ABORTED:
       // Guard aborted, usually no need to prompt
@@ -165,6 +172,8 @@ const remove = router.onError((err, to, from) => {
 // Remove handler
 remove()
 ```
+
+`ROUTE_NOT_FOUND` / `PLUGIN_REQUIRED` and other entry validation errors never reach here — handle them in `try-catch`.
 
 ### try-catch (Local)
 
@@ -185,10 +194,10 @@ try {
 ```
 
 ::: tip onError vs try-catch
-- `onError`: Global catch, suitable for unified handling (e.g., analytics, default prompts)
-- `try-catch`: Local catch, suitable for scenario-specific handling
+- `onError`: only receives failures from the navigation flow (`NavigationFailure`), suitable for unified handling (e.g., analytics, default prompts)
+- `try-catch`: catches everything, including entry validation errors that never reach `onError` (`ROUTE_NOT_FOUND`, `PLUGIN_REQUIRED`)
 
-They **do not conflict**; after `onError` fires, the Promise still rejects and can be caught by `try-catch`.
+They **do not conflict**: a navigation failure fires `onError` first, then the Promise still rejects and can be caught by `try-catch`.
 :::
 
 ## Common Error Scenarios
@@ -234,11 +243,18 @@ router.back(10) // Current stack only has 3 levels
 
 ### NAVIGATION_DUPLICATED
 
-`push` to the page already on (path, name, and query all identical):
+`push` to the page already on (path, name, query **and** `params` all identical):
 
 ```ts
 // Currently on /pages/about/about
 await router.push({ name: 'about' }) // Throws NAVIGATION_DUPLICATED
+```
+
+Internal fields starting with `__` in the query or `params` (`__nav_id`, `__navId`, etc.) are ignored, so pushing the same page with different `params` is not a duplicate navigation and opens a new page:
+
+```ts
+// Currently on /pages/detail/detail with params { id: 1 }
+await router.push({ path: '/pages/detail/detail', params: { id: 2 } }) // Navigates normally
 ```
 
 ::: tip Only push checks duplicates
@@ -265,8 +281,8 @@ await router.push({ name: 'page11' })
 // err.cause.api === 'navigateTo'
 // err.cause.cause.errMsg contains 'limit exceed'
 
-router.onError((err) => {
-  if (err.code === RouterErrorCode.NAVIGATION_API_ERROR) {
+router.onError(async (err) => {
+  if (isNavigationFailure(err, RouterErrorCode.NAVIGATION_API_ERROR)) {
     if (String(err.cause?.cause.errMsg).includes('limit')) {
       // Page stack overflow, use relaunch to reset the stack
       await router.relaunch(err.to)
@@ -291,11 +307,12 @@ await router.push({ path: '/detail', animation: { type: 'fade-in' } })
 
 **Trigger scenarios**:
 
-| Feature | Required Plugin |
-| --- | --- |
-| `params` / `persistent` | `ParamsPlugin` |
-| `animation` | `AnimationPlugin` |
-| `events` | `ChannelPlugin` |
+| Feature | Required Plugin | Without the plugin |
+| --- | --- | --- |
+| `params` | `ParamsPlugin` | Throws `PLUGIN_REQUIRED` |
+| `animation` | `AnimationPlugin` | Throws `PLUGIN_REQUIRED` |
+| `events` | `ChannelPlugin` | Throws `PLUGIN_REQUIRED` |
+| `persistent` | `ParamsPlugin` | No error, silently ignored |
 
 **Resolution**: Register the corresponding plugin or use `router.hasPlugin()` to check before using. See [Plugin System](../guide/plugins) for details.
 
@@ -306,6 +323,9 @@ Router initialization or usage error, not recoverable:
 ```ts
 // useRouter() called outside setup
 const router = useRouter() // Throws SETUP_ERROR
+
+// Or the router was never installed
+app.use(router) // if not called, useRouter() also throws SETUP_ERROR
 ```
 
 ## Error Handling Strategies
@@ -313,6 +333,9 @@ const router = useRouter() // Throws SETUP_ERROR
 ### Tiered Handling
 
 ```ts
+import { RouterErrorCode } from '@meng-xi/uni-router'
+
+// onError only receives navigation failures (NavigationFailure)
 router.onError((err) => {
   switch (err.code) {
     // Silent errors: don't prompt user
@@ -326,22 +349,24 @@ router.onError((err) => {
       return
 
     // Severe errors: modal prompt
-    case RouterErrorCode.ROUTE_NOT_FOUND:
     case RouterErrorCode.NAVIGATION_API_ERROR:
-    case RouterErrorCode.PLUGIN_REQUIRED:
       uni.showModal({
         title: 'Error',
         content: err.message,
         showCancel: false
       })
       return
-
-    // Initialization error
-    case RouterErrorCode.SETUP_ERROR:
-      console.error('[Initialization Error]', err)
-      return
   }
 })
+
+// Entry validation errors (ROUTE_NOT_FOUND / PLUGIN_REQUIRED) can only be caught at the call site
+try {
+  await router.push({ name: 'not-exist' })
+} catch (err) {
+  if (err.code === RouterErrorCode.ROUTE_NOT_FOUND) {
+    uni.showToast({ title: 'Page does not exist', icon: 'none' })
+  }
+}
 ```
 
 ### Global + Local Cooperation

@@ -19,13 +19,13 @@ interface RouteConfig {
 
 - **类型**: `string`
 - **必填**: 是
-- **说明**: 页面路径，需与 `pages.json` 中的路径一致（不含前导 `/`）
+- **说明**: 页面路径，需与 `pages.json` 中的路径一致（推荐不写前导 `/`；写了也可以，内部会统一规范化）
 
 ::: warning 路径格式
-- ✅ 正确：`'pages/index/index'`、`'pages/user/detail/detail'`
-- ❌ 错误：`'/pages/index/index'`（含前导 `/`）、`'pages/index'`（不完整）
+- ✅ 正确：`'pages/index/index'`、`'/pages/index/index'`、`'/pages/user/detail/detail'`
+- ❌ 错误：`'pages/index'`（与 `pages.json` 不一致的残缺路径）
 
-路径会自动规范化（补全前导 `/`），但建议在配置时保持与 `pages.json` 一致的格式。
+前导 `/` 会被规范化，两种写法等价；末尾 `/` 不会被自动去除，需与路由配置保持一致。
 :::
 
 ```ts
@@ -93,6 +93,7 @@ const routes: RouteConfig[] = [
 - `beforeEach`：全局守卫，对所有路由生效
 - `beforeEnter`：路由独享守卫，仅对该路由生效
 - 执行顺序：`beforeEach` → `beforeEnter` → `beforeResolve`
+- `back()` 返回到已有页面时不执行 `beforeEnter`，只执行 `beforeEach` → `beforeResolve`
 
 `beforeEnter` 适合放某路由的专属校验逻辑（如订单页需先选择地址）。
 :::

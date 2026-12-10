@@ -6,8 +6,8 @@ The router instance returned by `createRouter()`, providing route navigation, gu
 
 ### currentRoute
 
-- **Type**: `Readonly<RouteLocation>`
-- **Description**: Current route location (read-only). Reflects the route state the router is currently in
+- **Type**: `readonly currentRoute: RouteLocation`
+- **Description**: Current route location (the property is read-only; the inner object is frozen). Reflects the route state the router is currently in
 
 ```ts
 router.currentRoute.path       // '/pages/about/about'
@@ -34,7 +34,7 @@ push(location: RouteLocationRaw): Promise<NavigationResult>
 
 - Regular page → `uni.navigateTo`
 - TabBar page (`meta.isTab: true`) → `uni.switchTab`
-- Duplicate navigation (same path, name, and query) throws `NAVIGATION_DUPLICATED`
+- Duplicate navigation (same path, name, query **and** `params`) throws `NAVIGATION_DUPLICATED`. Internal fields starting with `__` in the query or `params` (such as `__nav_id` / `__navId`) are generated during navigation or written after a successful one, and are ignored in the comparison
 - Returns `NavigationResult` (extends `RouteLocation`), includes optional `eventChannel` for page communication
 
 ```ts
@@ -64,7 +64,7 @@ eventChannel.emit('init', { message: 'Init data' })
 ```
 
 ::: info NavigationResult backward compatibility
-`NavigationResult` extends `RouteLocation`, so existing code like `const route = await router.push(...)` works without modification. `eventChannel` is available by default in `push` mode; `replace` / `relaunch` also return `NavigationResult`, but `eventChannel` is `undefined` by default—it requires `useUniEventChannel: true` to enable built-in channel communication.
+`NavigationResult` extends `RouteLocation`, so existing code like `const route = await router.push(...)` works without modification. `eventChannel` is available by default in `push` mode (it is `undefined` when `push` targets a TabBar page, because that uses `switchTab`); `replace` / `relaunch` also return `NavigationResult`, but `eventChannel` is `undefined` by default—it requires `useUniEventChannel: true` to enable built-in channel communication.
 :::
 
 ::: warning TabBar page limitations
@@ -141,15 +141,15 @@ await router.relaunch({ path: 'pages/login/login', query: { redirect: '/about' }
 
 ### back()
 
-Go back to the previous page or multiple pages. This is the only "back" operation that executes the full guard chain.
+Go back to the previous page or multiple pages. This is the only back method of the `router` API.
 
 ```ts
-back(delta?: number, options?: { animation: NavigationAnimation }): Promise<RouteLocation>
+back(delta?: number, options?: Record<string, any>): Promise<RouteLocation>
 ```
 
-- **delta**: Number of pages to go back, defaults to `1`
-- **options**: Additional options
-  - `options.animation`: Navigation animation, overrides `meta.animation`. Native window animation on App, CSS transition on H5 back; falls back to the target page's `meta.animation` when not specified
+- **delta**: Number of pages to go back, defaults to `1`; must be a positive integer, otherwise a `NavigationFailure` (`NAVIGATION_CANCELLED`) is thrown
+- **options**: Additional options (`Record<string, any>`)
+  - `options.animation`: Navigation animation, overrides `meta.animation`, requires `AnimationPlugin`. Native window animation on App, CSS transition on H5 back; falls back to the target page's `meta.animation` when not specified
 - Executes `beforeEach` → `beforeResolve` guard chain; guards can abort or redirect the back operation
 - Throws `NavigationFailure` (`NAVIGATION_CANCELLED`) when page stack is insufficient
 - Throws `NavigationFailure` when guards abort the navigation
@@ -167,7 +167,7 @@ await router.back(1, { animation: { type: 'slide-out-right', duration: 500 } })
 ```
 
 ::: tip Back Guard
-`back()` runs the full back guard chain: `onBeforeBack` → `beforeEach` → `beforeResolve`. App physical back / navigation-bar back and H5 browser back are also wired into the same chain via the global mixin's `onBackPress` / `popstate`, so you can intercept them uniformly with [`onBeforeBack()`](#onbeforeback). Mini-program native back cannot be intercepted.
+`back()` runs the full back guard chain: `onBeforeBack` → `beforeEach` → `beforeResolve`. App physical back / navigation-bar back is wired in through the global mixin's `onBackPress`, while H5 browser back is wired through the `window` `popstate` listener registered in `install()`; both use the same guard chain, so you can intercept them uniformly with [`onBeforeBack()`](#onbeforeback). Mini-program native back cannot be intercepted.
 :::
 
 ## Guard Registration Methods
@@ -245,10 +245,11 @@ router.afterEach((to, from, failure) => {
 })
 ```
 
-::: warning Scenarios where afterEach is not triggered
-`afterEach` is only triggered after a **complete navigation** (through before guards). The following scenarios **do not trigger** `afterEach`:
+::: warning When afterEach runs
+`afterEach` fires when a **navigation ends**: on success the third argument is `undefined`; when a guard aborts, cancels or the uni API call fails it is a `NavigationFailure` (useful for reporting). The following scenarios **do not trigger** `afterEach`:
 
-1. State sync via `syncRoute()` / `syncCurrentRoute()`
+1. State sync via `syncRoute()` (internally `syncCurrentRoute`)
+2. Duplicate navigation (`NAVIGATION_DUPLICATED`, which goes to `onError` instead)
 
 Physical back button and browser back go through the back guard chain, and `afterEach` triggers normally after the guards pass. To listen to all route changes (including state sync), use [`onRouteChange()`](#onroutechange).
 :::
@@ -332,6 +333,9 @@ Resolve a route location to a full `RouteLocation` object **without executing na
 resolve(location: RouteLocationRaw): RouteLocation
 ```
 
+- In strict mode (`strict: true`, the default), resolving by `name` with no matching route throws `RouterError` (`ROUTE_NOT_FOUND`)
+- Resolving by `path` never throws: an unregistered path returns a `RouteLocation` with empty `meta`
+
 ```ts
 // Resolve named route
 const location = router.resolve({ name: 'about', query: { id: '1' } })
@@ -346,7 +350,7 @@ console.log(loc.query) // { id: '1', tab: 'info' }
 
 ::: tip Use cases
 - Generate navigation URLs (for `<navigator>` component or share links)
-- Check if a route exists without navigating
+- Check whether a named route exists (`resolve({ name })` throws `ROUTE_NOT_FOUND`, or use [`hasRoute()`](#hasroute) directly)
 - Get a route's meta info
 :::
 
@@ -389,15 +393,10 @@ The listener is called when the route state changes (including navigation comple
 ```ts
 const remove = router.onRouteChange((to, from) => {
   console.log('Route changed:', from.path, '→', to.path)
-
-  // Distinguish complete navigation from state sync via to._synced
-  if (to._synced) {
-    console.log('State sync (not a complete navigation, possibly physical back)')
-    handleBackNavigation(to, from)
-  } else {
-    console.log('Complete navigation')
-    trackPageView(to.path)
-  }
+  // The internal field to._synced distinguishes the navigation flow from state sync, but is marked
+  // @internal and should not be relied on in app code; router.back() also ends as a state sync
+  // (_synced is true), so it cannot tell active from passive back navigation
+  trackPageView(to.path)
 })
 
 // Remove when no longer needed
@@ -410,7 +409,7 @@ remove()
 | Complete navigation (`push` / `replace`, etc.) | ✅ Triggered | ✅ Triggered |
 | `syncRoute()` state sync | ❌ Not triggered | ✅ Triggered |
 | `syncRoute()` in `onShow` after physical back | ❌ Not triggered | ✅ Triggered |
-| Participates in navigation control (can abort) | ✅ | ❌ |
+| Part of the navigation flow, can read failure info | ✅ (third arg is a `NavigationFailure`) | ❌ |
 
 Use `onRouteChange` to listen to **all** route changes (including physical back).
 :::
@@ -424,27 +423,30 @@ onError(handler: RouterOnError): () => void
 ```
 
 ```ts
+import { isNavigationFailure, RouterErrorCode } from '@meng-xi/uni-router'
+
 router.onError((error, to, from) => {
-  console.error(error.code, error.message)
+  console.error(error.code, error.message, to.fullPath, from.fullPath)
 
   // Handle by error code
   switch (error.code) {
-    case 'NAVIGATION_ABORTED':
+    case RouterErrorCode.NAVIGATION_ABORTED:
       // Guard aborted, usually no action needed
       break
-    case 'NAVIGATION_DUPLICATED':
+    case RouterErrorCode.NAVIGATION_DUPLICATED:
       // Duplicate navigation, ignore
       break
-    case 'NAVIGATION_API_ERROR':
+    case RouterErrorCode.NAVIGATION_API_ERROR:
       uni.showToast({ title: 'Navigation failed', icon: 'none' })
-      console.error('Original error:', error.cause)
+      // Declared as RouterError; navigation failures are NavigationFailure at runtime, narrow before reading cause
+      if (isNavigationFailure(error)) console.error('Original error:', error.cause)
       break
   }
 })
 ```
 
 ::: tip Global error handling
-`onError` catches all errors during navigation, including guard exceptions and API call failures. It's recommended to register a global error handler in production for log reporting.
+`onError` receives failures from the router navigation flow — guard abort / cancellation, duplicate navigation, uni API failures — and the argument is actually a `NavigationFailure` (declared as the base `RouterError`). Validation errors at the navigation entry (`ROUTE_NOT_FOUND`, `PLUGIN_REQUIRED`) reject the Promise returned by `router.push()` directly and do not go through `onError`, so handle them with `try/catch`. It's recommended to register a global error handler in production for log reporting.
 :::
 
 ### syncRoute()
@@ -623,8 +625,9 @@ install(app: App): void
 
 The installation registers the following:
 
-- **`$router`** — Global property, accessible via `this.$router`
-- **`$route`** — Global property (computed), accessible via `this.$route` for current route location
+- **`$Router`** — Global property, always registered, accessible via `this.$Router` for the uni-router instance
+- **`$Route`** — Global property (computed), always registered, accessible via `this.$Route` for the current route location
+- **`$router` / `$route`** — Compatibility aliases, registered only when unoccupied (may be taken by the built-in `vue-router` on H5)
 - **provide** — Injects the router instance via `provide(ROUTER_SYMBOL, router)`, enabling `useRouter()` / `useRoute()`
 - **Global mixin** — Injects an `onShow` hook that automatically calls `router.syncRoute()` in each page's `onShow` to sync route state (mixin hook runs before the component's own hooks, `syncRoute` has built-in deduplication)
 - **markReady** — Marks the router as ready, resolving all pending `isReady()` Promises

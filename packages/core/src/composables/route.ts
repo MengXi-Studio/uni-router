@@ -17,14 +17,14 @@ const reactiveRouteMap = new WeakMap<Router, Ref<RouteLocation>>()
  * @returns 响应式路由位置 ref
  */
 export function getReactiveRoute(router: Router): Ref<RouteLocation> {
-	let routeRef = reactiveRouteMap.get(router)
-	if (routeRef) return routeRef
+	const existing = reactiveRouteMap.get(router)
+	if (existing) return existing
 
-	routeRef = ref(router.currentRoute) as Ref<RouteLocation>
+	const routeRef = ref(router.currentRoute) as Ref<RouteLocation>
 	reactiveRouteMap.set(router, routeRef)
 
 	router.onRouteChange(to => {
-		routeRef!.value = to
+		routeRef.value = to
 	})
 
 	return routeRef

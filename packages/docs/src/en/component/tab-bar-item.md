@@ -106,6 +106,8 @@ Custom icon slot, receives `active` parameter:
 | `--mx-tabbar-badge-dot-size` | `8px` | Dot size |
 | `--mx-tabbar-badge-font-size` | `10px` | Badge font size |
 | `--mx-tabbar-badge-min-width` | `16px` | Badge minimum width |
+| `--mx-tabbar-badge-padding` | `0 3px` | Badge padding |
+| `--mx-tabbar-badge-line-height` | `16px` | Badge line height |
 
 Override example:
 

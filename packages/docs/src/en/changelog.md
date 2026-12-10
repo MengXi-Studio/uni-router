@@ -2,6 +2,45 @@
 
 All notable changes to this project are documented here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.7.3] - 2026-12-10
+
+### Added
+
+- **`$Router` / `$Route` global properties** - `app.use(router)` now always registers these uni-router-specific aliases, fixing Options API access on H5 where the built-in vue-router occupies `$router` / `$route`. The lowercase aliases are still registered when unoccupied, so existing code keeps working
+
+### Fixed
+
+- **Persistent params wiped on app startup** - Removed `paramsManager.cleanupAll()` from the constructor, fixing the case where, after an H5 refresh, the `__params_key` in the current URL could no longer be restored from storage, contradicting the documented promise that `persistent: true` params survive a refresh
+  - **Additional root cause**: removing `cleanupAll()` alone was not enough. The first `onShow` on an H5 cold start fires before uni-app has built the page stack, so `syncRoute()` read `/` as the current path, treated it as a page switch (rolling back the route restored from the URL) and called `cleanupStale()`, which deleted every persisted params entry still in use by the URL
+  - `syncRoute()` and `cleanupStale()` now skip syncing and cleaning when the page stack is empty
+  - Stale params are now cleaned by `routeSync`'s `cleanupStale` and lazily on `peek` reads, so storage is no longer wiped wholesale at startup
+  - Affected files: `router/index.ts` (construction flow), `router/sync.ts`, `plugins/params/params-manager.ts`
+- **Initialization skipped routeSync hooks (wrong route state on H5 cold start)** - `initRoute()` now restores the route from whatever is available: `routeSync.syncCurrentRoute()` when the page stack is non-empty; on H5 with an empty page stack, the new `routeSync.syncFromLocation()` with the current URL's path / query; otherwise it falls back to `initCurrentRoute('/', {}, {})`
+  - Fixes the route sitting at `/` (with `params` / `navId` not restored from the URL) during cold start, before uni-app has built the page stack, so `route.params` after a refresh behaves the same as after a navigation
+  - Added `getH5LocationPath()` / `getH5LocationQuery()` (`utils/path.ts`); the duplicated local implementations in `router/back-guard.ts` now reuse them
+  - Affected files: `router/index.ts`, `router/sync.ts`, `router/type.ts` (`RouteSync.syncFromLocation`), `router/back-guard.ts`, `utils/path.ts`, `utils/index.ts`
+- **Concurrent navigations were not actually queued** - The old `pendingNavigation` was only checked once when a navigation started, so `push` / `replace` / `relaunch` / `back` called in the same tick still entered the guard chain and page-stack operations in parallel. Replaced with a `navigationQueue` serial queue: every navigation runs in call order, and a failed task does not break the ones after it
+  - Affected files: `router/index.ts` (`enqueueNavigation`, `executeBack`)
+- **Interceptor-forwarded navigations left rejections unhandled** - Promises forwarded by the `uni.navigateTo` / `redirectTo` / `switchTab` / `reLaunch` / `navigateBack` interceptors had no `catch`, so an aborted guard produced an extra unhandled rejection. Added `consumeNavigationPromise()` to swallow them; errors are still reported through `router.onError`, so error-reporting semantics are unchanged
+  - Affected files: `plugins/interceptor/install.ts`
+- **`back(delta)` threw a TypeError and read out-of-range pages for invalid values** - A `delta` that is not a positive integer (`0`, negative, fractional, `NaN`) now throws `NavigationFailure` (`NAVIGATION_CANCELLED`, `Cannot go back: delta must be a positive integer`) before any page-stack math
+- **Substring false positives in params liveness checks** - `isPageInStack()` used to match the `fullPath` by substring, so `/user/1` also matched `/user/10` and the params were cleaned too early. It now parses the query of `$page.fullPath` and compares `__params_key` exactly, falling back to `page.options?.__params_key` when `$page` is unavailable
+  - Affected files: `plugins/params/helpers/index.ts`
+
+### Changed
+
+- **Duplicate navigation detection now includes `params` and ignores internal fields** - `push` used to treat "path + name + query" as the duplicate criteria; it now compares "path + name + query + `params`", so pushing the same page with different `params` no longer throws `NAVIGATION_DUPLICATED` and opens a new page instead
+  - This also fixes **duplicate detection being completely broken when `ChannelPlugin` (`useUniEventChannel`) is enabled**: at resolve time `to.query` still carried the freshly generated `__nav_id` while `from.query` had already dropped it, so the same location never compared equal. Keys starting with `__` are now stripped before comparison
+  - Internal `params` fields starting with `__` (such as `__navId`) are written by the router after a successful navigation and are ignored for the same reason
+  - Objects are serialized with sorted keys, so key order does not affect the result; params that cannot be serialized (e.g. circular references) are treated as different
+  - A new `onNavigationAbort` hook clears the params written for a navigation that was aborted, failed or rejected as a duplicate, so parameters do not linger in memory or storage
+  - Affected files: `router/location.ts`, `plugins/params/index.ts`
+- **Safe access to the App `plus` global** - Internal code now uses `getPlus()` (reading `globalThis.plus`) and returns `undefined` on non-App platforms, avoiding "plus is not defined" errors during H5 / mini-program builds and in IDEs; added the internal `PlusGlobal` type
+
+### Refactored
+
+- Extracted duplicate logic and simplified conditionals across matcher, navigation, guard, plugins and state; unified `RouteLocation` construction and uni animation option assembly. No public API or runtime behavior changes
+
 ## [2.7.2] - 2026-11-21
 
 ### Fixed

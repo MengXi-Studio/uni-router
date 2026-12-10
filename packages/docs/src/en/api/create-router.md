@@ -75,11 +75,11 @@ Only register the plugins you use. Using a feature without registering its plugi
 - **Default**: `false`
 - **Description**: Whether to intercept uni native navigation APIs (`navigateTo` / `redirectTo` / `switchTab` / `reLaunch` / `navigateBack`)
 
-When enabled, direct calls to `uni.navigateTo()` and similar methods will be intercepted and redirected through the router, ensuring route guards (`beforeEach` / `beforeResolve` / `afterEach`) always take effect.
+When enabled, direct calls to `uni.navigateTo()` and similar methods will be intercepted and redirected through the router, so route guards (`beforeEach` / `beforeResolve` / `afterEach`) run (H5 `switchTab` is the exception, see side effects below).
 
 ::: warning Side effects after enabling
 1. `success` / `fail` callbacks of direct `uni.navigateTo()` calls will not be triggered (the original call is blocked and re-executed by the router)
-2. H5 TabBar clicks trigger `uni.switchTab`; this is specially handled: the original call is allowed through and route state is synced in `success`
+2. H5 TabBar clicks trigger `uni.switchTab`; this is specially handled: the original call is allowed through and route state is synced in `success`. **This path does not run `beforeEach` / `beforeResolve`, so permission checks for TabBar pages must be done in the page's `onShow` or in `afterEach`**
 3. It is recommended to uniformly use `router.push()` / `router.replace()` / `router.back()` for navigation
 :::
 
@@ -112,7 +112,7 @@ const router = createRouter({
 
 - **Type**: `number`
 - **Default**: `0` (never timeout)
-- **Description**: Router ready timeout in milliseconds. When the router fails to initialize within this time, `await router.isReady()` will be rejected, preventing the Promise from hanging permanently on router init exceptions
+- **Description**: Router ready timeout in milliseconds. The timer starts on the **first `router.isReady()` call**; if the router is not ready within this time, the Promise is rejected, preventing it from hanging permanently on init exceptions
 
 ```ts
 const router = createRouter({
@@ -131,8 +131,11 @@ const router = createRouter({
   - A single navigation can override this default via the `persistent` option
 
 ```ts
+import { ParamsPlugin } from '@meng-xi/uni-router'
+
 const router = createRouter({
   routes: [...],
+  plugins: [ParamsPlugin],
   paramsPersistent: true // All params persisted by default
 })
 
@@ -153,8 +156,8 @@ Persistence writes to storage; frequent use of large objects increases storage o
 - **Type**: `boolean`
 - **Default**: `false`
 - **Description**: Whether to use the built-in communication manager instead of `uni.navigateTo`'s native EventChannel
-  - `false` (default): `push` uses `uni.navigateTo`'s native EventChannel; other navigation methods (`replace` / `relaunch` / `back`) don't support page communication
-  - `true`: All navigation methods (`push` / `replace` / `relaunch` / `back`) use the built-in communication manager
+  - `false` (default): `push` uses `uni.navigateTo`'s native EventChannel; other navigation methods don't support page communication (also `undefined` when `push` targets a TabBar page)
+  - `true`: `push` / `replace` / `relaunch` return the built-in communication manager. `back()` returns a `RouteLocation` and does not create or return a channel
 
 ::: warning Requires ChannelPlugin
 `useUniEventChannel: true` requires `ChannelPlugin` to be registered. If this option is set but the plugin is not registered, the router will output a warning.
@@ -224,7 +227,7 @@ export function createApp() {
 ```
 
 ::: tip Installation timing
-`app.use(router)` triggers `install`, registers global properties `$router` / `$route`, and injects the router instance via `provide`, making `useRouter()` / `useRoute()` available. It also marks the router as ready, resolving all pending `isReady()` Promises.
+`app.use(router)` triggers `install`, always registers uni-router-owned global properties `$Router` / `$Route` (lowercase `$router` / `$route` are registered only when unoccupied), and injects the router instance via `provide`, making `useRouter()` / `useRoute()` available. It also marks the router as ready, resolving all pending `isReady()` Promises.
 :::
 
 ### Using the Router in a Pinia Store

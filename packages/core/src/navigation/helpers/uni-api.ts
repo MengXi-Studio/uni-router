@@ -1,4 +1,4 @@
-import type { NavigationAnimation, EventChannel, EventListeners } from '@/types/route'
+import type { NavigationAnimation, EventChannel, EventListeners, UniAnimationType } from '@/types/route'
 import type { UniApiCause } from '@/types/error'
 import { buildFullPath } from '@/utils/path'
 import { getPlatform } from '@/utils'
@@ -19,6 +19,21 @@ export function promisifyUniApi(api: string, executor: (resolve: () => void, rej
 }
 
 /**
+ * 将路由动画配置转换为 uni 导航 API 的原生动画参数（仅 App 端生效）
+ *
+ * 未配置的字段不会出现在返回值中，与逐个条件展开的结果一致。
+ *
+ * @param animation - 导航动画配置
+ * @returns 可直接展开到 uni 导航选项中的动画参数
+ */
+function toUniAnimationOptions(animation?: NavigationAnimation): { animationType?: UniAnimationType; animationDuration?: number } {
+	return {
+		...(animation?.type && { animationType: animation.type }),
+		...(animation?.duration != null && { animationDuration: animation.duration })
+	}
+}
+
+/**
  * 调用 uni.navigateTo 进行页面跳转
  * @param path - 目标页面路径
  * @param query - 查询参数
@@ -33,8 +48,7 @@ export function uniNavigateTo(path: string, query?: Record<string, string>, anim
 		uni.navigateTo({
 			url,
 			events,
-			...(animation?.type && { animationType: animation.type }),
-			...(animation?.duration != null && { animationDuration: animation.duration }),
+			...toUniAnimationOptions(animation),
 			success: res => {
 				// H5 端导航 API 不处理 animationType，改为对进入页播放 CSS 过渡动画
 				if (getPlatform().isH5 && animation) animatePageEnter(animation)
@@ -79,8 +93,7 @@ export function uniNavigateBack(delta: number = 1, animation?: NavigationAnimati
 		markRouterCall()
 		uni.navigateBack({
 			delta,
-			...(animation?.type && { animationType: animation.type }),
-			...(animation?.duration != null && { animationDuration: animation.duration }),
+			...toUniAnimationOptions(animation),
 			success: resolve,
 			fail: reject
 		})

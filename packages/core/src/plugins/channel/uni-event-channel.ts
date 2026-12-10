@@ -11,6 +11,22 @@ export function wrapEventName(navId: string, event: string): string {
 }
 
 /**
+ * 登记监听器（按事件名分组，便于 destroy 时批量清理）
+ *
+ * @param listeners - 事件名 → 监听器集合
+ * @param event - 事件名
+ * @param callback - 监听器函数
+ */
+function trackListener(listeners: Map<string, Set<(...args: any[]) => void>>, event: string, callback: (...args: any[]) => void): void {
+	let set = listeners.get(event)
+	if (!set) {
+		set = new Set()
+		listeners.set(event, set)
+	}
+	set.add(callback)
+}
+
+/**
  * 基于 uni.$emit/$on 全局事件的页面间通信通道
  *
  * 实现与 uni.navigateTo 原生 eventChannel 相同的 EventChannel 接口，
@@ -37,12 +53,7 @@ export class UniEventChannel implements EventChannel {
 	on(event: string, callback: (...args: any[]) => void): EventChannel {
 		if (this.destroyed) return this
 		const name = wrapEventName(this.navId, event)
-		let set = this.listeners.get(event)
-		if (!set) {
-			set = new Set()
-			this.listeners.set(event, set)
-		}
-		set.add(callback)
+		trackListener(this.listeners, event, callback)
 		uni.$on(name, callback)
 
 		// 有缓存的待处理事件时，异步触发（保留缓存，使后续注册的 once 也能收到）
@@ -62,12 +73,7 @@ export class UniEventChannel implements EventChannel {
 			this.listeners.get(event)?.delete(wrapper)
 			callback(...args)
 		}
-		let set = this.listeners.get(event)
-		if (!set) {
-			set = new Set()
-			this.listeners.set(event, set)
-		}
-		set.add(wrapper)
+		trackListener(this.listeners, event, wrapper)
 		uni.$once(name, wrapper)
 
 		// 有缓存的待处理事件时，异步触发（保留缓存，使后续注册的监听器也能收到）

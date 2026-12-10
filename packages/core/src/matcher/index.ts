@@ -1,4 +1,4 @@
-import type { RouteConfig, RouteLocation, RouteLocationNamedRaw, RouteLocationPathRaw, RouteLocationRaw, RouteMeta, ParamObject } from '@/types/route'
+import type { RouteConfig, RouteLocation, RouteLocationNamedRaw, RouteLocationPathRaw, RouteLocationRaw, ParamObject } from '@/types/route'
 import { RouterErrorCode } from '@/enums'
 import { RouterError } from '@/errors'
 import { buildFullPath, parseQuery, normalizePath, createRouteLocation, serializeQuery } from '@/utils'
@@ -78,6 +78,27 @@ export function createRouteMatcher(routes: RouteConfig[], strict: boolean, param
 	}
 
 	/**
+	 * 构造 RouteLocation（统一 meta / params / fullPath 的处理）
+	 *
+	 * params 从 query 中的 __params_key 提取，提取后该内部 key 会从 query 中移除。
+	 *
+	 * @param path - 已规范化的页面路径
+	 * @param config - 匹配到的路由配置，未匹配时为 undefined
+	 * @param query - 查询参数
+	 */
+	function createLocation(path: string, config: RouteConfig | undefined, query: Record<string, string>): RouteLocation {
+		const params = extractParams(query)
+		return createRouteLocation({
+			path,
+			name: config?.name,
+			meta: config?.meta ?? {},
+			query,
+			fullPath: buildFullPath(path, query),
+			params
+		})
+	}
+
+	/**
 	 * 从路径字符串解析路由位置
 	 * @param path - 可包含查询参数的路径字符串
 	 */
@@ -86,21 +107,8 @@ export function createRouteMatcher(routes: RouteConfig[], strict: boolean, param
 		const rawPath = queryIndex === -1 ? path : path.slice(0, queryIndex)
 		const queryString = queryIndex === -1 ? '' : path.slice(queryIndex + 1)
 		const normalizedPath = normalizePath(rawPath)
-		const config = pathMap.get(normalizedPath)
-		const query = queryString ? parseQuery(queryString) : {}
-		const meta: RouteMeta = config?.meta ?? {}
 
-		// 从 query 中提取 __params_key 并读取 params
-		const params = extractParams(query)
-
-		return createRouteLocation({
-			path: normalizedPath,
-			name: config?.name,
-			meta,
-			query,
-			fullPath: buildFullPath(normalizedPath, query),
-			params
-		})
+		return createLocation(normalizedPath, pathMap.get(normalizedPath), queryString ? parseQuery(queryString) : {})
 	}
 
 	/**
@@ -109,21 +117,8 @@ export function createRouteMatcher(routes: RouteConfig[], strict: boolean, param
 	 */
 	function resolveFromPathRaw(location: RouteLocationPathRaw): RouteLocation {
 		const normalizedPath = normalizePath(location.path)
-		const config = pathMap.get(normalizedPath)
-		const query = serializeQuery(location.query)
-		const meta: RouteMeta = config?.meta ?? {}
 
-		// 从 query 中提取 __params_key 并读取 params
-		const params = extractParams(query)
-
-		return createRouteLocation({
-			path: normalizedPath,
-			name: config?.name,
-			meta,
-			query,
-			fullPath: buildFullPath(normalizedPath, query),
-			params
-		})
+		return createLocation(normalizedPath, pathMap.get(normalizedPath), serializeQuery(location.query))
 	}
 
 	/**
@@ -133,34 +128,17 @@ export function createRouteMatcher(routes: RouteConfig[], strict: boolean, param
 	 */
 	function resolveFromName(location: RouteLocationNamedRaw): RouteLocation {
 		const config = nameMap.get(location.name)
-		if (!config) {
-			if (strict) {
-				throw new RouterError(RouterErrorCode.ROUTE_NOT_FOUND, `Route name "${location.name}" not found`)
-			}
-			warn(`Route name "${location.name}" not found`)
-			const query = serializeQuery(location.query)
-			const path = `/${location.name}`
-			const params = extractParams(query)
-			return createRouteLocation({
-				path,
-				meta: {},
-				query,
-				fullPath: buildFullPath(path, query),
-				params
-			})
+		if (config) {
+			const resolvedPath = normalizePath(config.path)
+			return createLocation(resolvedPath, config, serializeQuery(location.query))
 		}
 
-		const query = serializeQuery(location.query)
-		const resolvedPath = normalizePath(config.path)
-		const params = extractParams(query)
-		return createRouteLocation({
-			path: resolvedPath,
-			name: config.name,
-			meta: config.meta ?? {},
-			query,
-			fullPath: buildFullPath(resolvedPath, query),
-			params
-		})
+		if (strict) {
+			throw new RouterError(RouterErrorCode.ROUTE_NOT_FOUND, `Route name "${location.name}" not found`)
+		}
+		warn(`Route name "${location.name}" not found`)
+		// 非严格模式：退化为同名路径，meta 为空
+		return createLocation(`/${location.name}`, undefined, serializeQuery(location.query))
 	}
 
 	/**

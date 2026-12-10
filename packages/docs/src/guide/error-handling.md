@@ -1,6 +1,6 @@
 # 错误处理
 
-Uni Router 提供统一的错误处理机制，所有导航错误都使用 `NavigationFailure` 类封装，并附带结构化的错误码。本章详细讲解错误类型、错误码、处理方式和调试技巧。
+Uni Router 提供统一的错误处理机制：导航流程中的失败用 `NavigationFailure` 封装，并附带结构化错误码；入口校验类错误（`ROUTE_NOT_FOUND` / `PLUGIN_REQUIRED` / `SETUP_ERROR`）则是 `RouterError` 实例，只在导航 Promise 上 reject。本章详细讲解错误类型、错误码、处理方式和调试技巧。
 
 ## 错误类型
 
@@ -44,13 +44,13 @@ interface UniApiCause {
 
 | 错误码 | 说明 | 触发场景 | 是否可恢复 |
 | --- | --- | --- | --- |
-| `NAVIGATION_ABORTED` | 导航被守卫中止 | 守卫 `return false` | 是 |
-| `NAVIGATION_CANCELLED` | 导航被取消 | 守卫超时/异常、重定向超限、栈不足 | 是 |
+| `NAVIGATION_ABORTED` | 导航被守卫中止 | 守卫 `return false`、`onBeforeBack` 返回 `false` | 是 |
+| `NAVIGATION_CANCELLED` | 导航被取消 | 守卫超时/异常、重定向超限、栈不足、`back(delta)` 非法 | 是 |
 | `NAVIGATION_DUPLICATED` | 重复导航 | `push` 到当前已处于的页面 | 是 |
 | `ROUTE_NOT_FOUND` | 路由未找到 | 严格模式下使用未定义的命名路由 | 是 |
 | `NAVIGATION_API_ERROR` | uni API 调用失败 | `uni.navigateTo` 等调用失败 | 是 |
-| `PLUGIN_REQUIRED` | 插件功能未注册 | 使用 `params`/`events`/`animation` 等插件依赖功能但未注册对应插件 | 是 |
-| `SETUP_ERROR` | 初始化错误 | `useRouter()` 在 setup 外调用 | 否 |
+| `PLUGIN_REQUIRED` | 插件功能未注册 | 使用 `params`/`events`/`animation` 等插件依赖功能但未注册对应插件（单独传 `persistent` 不抛错） | 是 |
+| `SETUP_ERROR` | 初始化错误 | `useRouter()` 在 setup 外调用，或未执行 `app.use(router)` | 否 |
 
 ### 错误码触发条件
 
@@ -123,24 +123,26 @@ await router.push({ name: 'page11' }) // 小程序页面栈已达 10 层
 ```ts
 // 未注册 ParamsPlugin 时使用 params
 await router.push({ path: '/detail', params: { id: 123 } })
-// → 抛出 PLUGIN_REQUIRED: Plugin "params" is required to use params
+// → 抛出 PLUGIN_REQUIRED: ParamsPlugin is required to use params. Add ParamsPlugin to createRouter({ plugins: [ParamsPlugin] }).
 
 // 未注册 AnimationPlugin 时使用 animation
 await router.push({ path: '/detail', animation: { type: 'fade-in' } })
-// → 抛出 PLUGIN_REQUIRED: Plugin "animation" is required to use animation
+// → 抛出 PLUGIN_REQUIRED: AnimationPlugin is required to use animation. Add AnimationPlugin to createRouter({ plugins: [AnimationPlugin] }).
 
 // 未注册 ChannelPlugin 时使用 events
 await router.push({ path: '/detail', events: { update: fn } })
-// → 抛出 PLUGIN_REQUIRED: Plugin "channel" is required to use events
+// → 抛出 PLUGIN_REQUIRED: ChannelPlugin is required to use events. Add ChannelPlugin to createRouter({ plugins: [ChannelPlugin] }).
 ```
 
 ## 错误处理方式
 
 ### 方式一：全局 onError
 
-注册全局错误处理回调，所有导航错误都会触发：
+注册全局错误处理回调，接收导航流程中的失败（`NavigationFailure`）：
 
 ```ts
+import { isNavigationFailure } from '@meng-xi/uni-router'
+
 const removeHandler = router.onError((error, to, from) => {
   console.error('[路由错误]', error.code, error.message)
   console.log('目标:', to.fullPath)
@@ -158,13 +160,8 @@ const removeHandler = router.onError((error, to, from) => {
       break
     case 'NAVIGATION_API_ERROR':
       uni.showToast({ title: '导航失败', icon: 'none' })
-      console.error('原始错误:', error.cause)
-      break
-    case 'ROUTE_NOT_FOUND':
-      uni.showToast({ title: '页面不存在', icon: 'none' })
-      break
-    case 'PLUGIN_REQUIRED':
-      console.error('使用了插件功能但未注册插件:', error.message)
+      // 参数声明为 RouterError，需收窄后访问 cause
+      if (isNavigationFailure(error)) console.error('原始错误:', error.cause)
       break
   }
 })
@@ -173,10 +170,15 @@ const removeHandler = router.onError((error, to, from) => {
 removeHandler()
 ```
 
+::: warning 不经过 onError 的错误
+`ROUTE_NOT_FOUND`、`PLUGIN_REQUIRED`、`SETUP_ERROR` 属于入口校验错误，不会触发 `onError`。请在 `router.push()` 等的 `try-catch` 中按 `error.code` 处理。
+:::
+
 ::: tip onError 特性
 - 多个 `onError` 回调按注册顺序执行
 - 某个回调抛异常不影响其他回调执行
-- `onError` 与 `try-catch` 互不冲突，都会触发
+- `onError`：覆盖导航流程中的失败，不覆盖入口校验错误
+- `try-catch`：覆盖所有错误；导航失败会先触发 `onError`，随后 Promise 仍 reject 并被 `catch` 捕获
 :::
 
 ### 方式二：try-catch
@@ -368,8 +370,10 @@ router.onError((error, to) => {
 ### API 失败重试
 
 ```ts
+import { isNavigationFailure, RouterErrorCode } from '@meng-xi/uni-router'
+
 router.onError(async (error, to) => {
-  if (error.code === 'NAVIGATION_API_ERROR') {
+  if (isNavigationFailure(error, RouterErrorCode.NAVIGATION_API_ERROR)) {
     console.error('导航失败，目标:', to.fullPath)
     console.error('失败 API:', error.cause?.api)
     console.error('原始错误:', error.cause?.cause.errMsg)
@@ -450,13 +454,15 @@ router.beforeEach(async (to, from) => {
 ### 1. 打印完整错误信息
 
 ```ts
+import { isNavigationFailure } from '@meng-xi/uni-router'
+
 router.onError((error, to, from) => {
   console.group(`[路由错误] ${error.code}`)
   console.log('错误码:', error.code)
   console.log('错误信息:', error.message)
   console.log('目标路由:', to)
   console.log('来源路由:', from)
-  console.log('原始错误:', error.cause)
+  if (isNavigationFailure(error)) console.log('原始错误:', error.cause)
   console.log('错误堆栈:', error.stack)
   console.groupEnd()
 })
@@ -483,15 +489,18 @@ router.onError((error) => {
 
 ```ts
 // 仅开发环境启用详细日志
+import { isNavigationFailure } from '@meng-xi/uni-router'
+
 if (import.meta.env.DEV) {
   router.onError((error, to, from) => {
+    const cause = isNavigationFailure(error) ? error.cause : undefined
     console.warn(`
       导航失败
       错误码: ${error.code}
       从: ${from.fullPath}
       到: ${to.fullPath}
       原因: ${error.message}
-      ${error.cause ? `原始错误: ${error.cause}` : ''}
+      ${cause ? `原始错误: ${cause}` : ''}
     `)
   })
 }
@@ -528,9 +537,7 @@ router.onError((error) => {
     case RouterErrorCode.NAVIGATION_DUPLICATED:
       // ...
       break
-    case RouterErrorCode.PLUGIN_REQUIRED:
-      // 插件未注册
-      break
+    // PLUGIN_REQUIRED 属于入口校验错误，不会进入 onError，请在 try-catch 中处理
     // ...
   }
 })

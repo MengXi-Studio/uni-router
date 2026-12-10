@@ -70,7 +70,7 @@ yarn add @meng-xi/uni-router
 ```json
 {
   "peerDependencies": {
-    "vue": "^3.0.0"
+    "vue": ">=3.0.0"
   },
   "peerDependenciesMeta": {
     "vue": {
@@ -93,7 +93,7 @@ pnpm add vue@^3.0.0
 ```
 
 ::: tip 为何 vue 是可选依赖
-路由核心逻辑不依赖 Vue 运行时。仅在需要使用 `useRouter()` / `useRoute()` / `usePageChannel()` 组合式 API 时才需要 Vue 的 `inject` 功能。这样设计使得核心库可以在非 Vue 环境中使用（如纯 JavaScript 项目）。
+`vue` 是运行时依赖（optional peer）：包的产物顶层即从 `vue` 导入 `inject` / `ref` 等 API，只要导入包入口就需要能解析到 `vue`。声明为可选只是避免强制安装（uni-app 项目本身已带 Vue 3）。非 Vue 项目需自行提供 `vue`，或仅在不导入包入口的情况下使用。
 :::
 
 ## TypeScript 支持
@@ -244,6 +244,8 @@ HBuilderX 创建的 uni-app 项目（非 CLI）安装方式：
 2. 或通过插件市场导入
 3. 在代码中通过相对路径或 `@/` 别名引入
 
+通过插件市场（或仓库中的 `packages/uni-app/uni_modules/mxuni-router-v2`）获取的是 `uni_modules` 形式的插件：将其放入项目的 `uni_modules` 目录，核心从 `@/uni_modules/mxuni-router-v2/js_sdk/index.js` 引入；`RouterLink` 等组件由插件内置的 easycom 规则自动注册，无需手动 import（组件路径为 `uni_modules/mxuni-router-v2/components/...`）。
+
 ### 5. monorepo 安装
 
 在 monorepo 中，建议在子项目级别安装：
@@ -275,11 +277,9 @@ pnpm add @meng-xi/uni-router
 ```bash
 # 查看已安装版本
 pnpm list @meng-xi/uni-router
-
-# 或在代码中
-import { version } from '@meng-xi/uni-router'
-console.log(version)
 ```
+
+包未导出 `version` 常量，也可直接查看 `node_modules/@meng-xi/uni-router/package.json` 中的 `version` 字段。
 
 ## 下一步
 

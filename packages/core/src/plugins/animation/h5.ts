@@ -77,6 +77,19 @@ const EXIT_KEYFRAMES: Record<string, string> = {
 }
 
 /**
+ * 解析动画类型对应的 CSS 关键帧与持续时间
+ *
+ * @param keyframes - 动画类型 → 关键帧名映射
+ * @param animation - 导航动画配置
+ * @returns 关键帧名与持续时间，动画类型无对应关键帧时返回 null
+ */
+function resolveKeyframe(keyframes: Record<string, string>, animation: NavigationAnimation): { keyframe: string; duration: number } | null {
+	const keyframe = keyframes[animation.type]
+	if (!keyframe) return null
+	return { keyframe, duration: animation.duration ?? DEFAULT_ANIMATION_DURATION }
+}
+
+/**
  * 为目标页面播放进入动画（push / replace / relaunch，H5 端）
  *
  * 在 uni 导航 API 成功后调用。因目标页可能在 success 时尚未完成渲染，
@@ -87,13 +100,13 @@ const EXIT_KEYFRAMES: Record<string, string> = {
 export function animatePageEnter(animation: NavigationAnimation): void {
 	if (!getPlatform().isH5) return
 	ensureH5AnimationStyles()
-	const keyframe = ENTER_KEYFRAMES[animation.type]
-	if (!keyframe) return
+	const resolved = resolveKeyframe(ENTER_KEYFRAMES, animation)
+	if (!resolved) return
 
 	requestAnimationFrame(() => {
 		const el = getTopPageElement()
 		if (!el) return
-		const duration = animation.duration ?? DEFAULT_ANIMATION_DURATION
+		const { keyframe, duration } = resolved
 		el.style.animation = `${keyframe} ${duration}ms ease both`
 		const clear = () => {
 			el.style.animation = ''
@@ -116,12 +129,12 @@ export function animatePageEnter(animation: NavigationAnimation): void {
 export async function animatePageExit(animation: NavigationAnimation): Promise<void> {
 	if (!getPlatform().isH5) return
 	ensureH5AnimationStyles()
-	const keyframe = EXIT_KEYFRAMES[animation.type]
-	if (!keyframe) return
+	const resolved = resolveKeyframe(EXIT_KEYFRAMES, animation)
+	if (!resolved) return
 	const el = getTopPageElement()
 	if (!el) return
 
-	const duration = animation.duration ?? DEFAULT_ANIMATION_DURATION
+	const { keyframe, duration } = resolved
 	el.style.animation = `${keyframe} ${duration}ms ease both`
 	await new Promise<void>(resolve => {
 		const clear = () => {

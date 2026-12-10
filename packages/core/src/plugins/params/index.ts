@@ -22,21 +22,12 @@ function enrichLocationWithParams(location: RouteLocationRaw, paramsManager: Par
 
 	// 检查是否有 params（通过模块增强的字段）
 	const loc = location as Record<string, any>
-	const hasParams = 'params' in loc && loc.params
-	if (!hasParams || Object.keys(loc.params).length === 0) return location
+	if (!loc.params || Object.keys(loc.params).length === 0) return location
 
-	const params = loc.params as ParamObject
 	const persistent = 'persistent' in loc ? loc.persistent : undefined
-	const key = paramsManager.set(params, persistent)
+	const key = paramsManager.set(loc.params as ParamObject, persistent)
 
 	return injectQueryKey(location, PARAMS_KEY, key)
-}
-
-/**
- * 从已注入 params key 的路由位置中提取 __params_key
- */
-function extractParamsKey(location: RouteLocationRaw): string | undefined {
-	return extractQueryKey(location, PARAMS_KEY)
 }
 
 /**
@@ -59,13 +50,11 @@ export const ParamsPlugin: RouterPlugin = {
 		}
 
 		// onEnrichLocation: 在 resolve 前将 params 存入 ParamsManager 并将 key 注入 location
-		context.onEnrichLocation(location => {
-			return enrichLocationWithParams(location, paramsManager)
-		})
+		context.onEnrichLocation(location => enrichLocationWithParams(location, paramsManager))
 
 		// onAfterResolve: 从 enrichedLocation 中提取 paramsKey，存入 pluginData
 		context.onAfterResolve((enrichedLocation, pluginData) => {
-			const paramsKey = extractParamsKey(enrichedLocation)
+			const paramsKey = extractQueryKey(enrichedLocation, PARAMS_KEY)
 			if (paramsKey) {
 				pluginData[PLUGIN_DATA_KEY] = { paramsKey }
 			}
@@ -79,17 +68,22 @@ export const ParamsPlugin: RouterPlugin = {
 			}
 		})
 
+		// onNavigationAbort: 导航被中止 / 失败 / 判定重复时，清除本次刚写入的 params，
+		// 避免未使用的参数残留在内存与 storage 中
+		context.onNavigationAbort(pluginData => {
+			const data = pluginData[PLUGIN_DATA_KEY]
+			if (data?.paramsKey) paramsManager.remove(decodeURIComponent(data.paramsKey))
+		})
+
 		// onRouteSync: 从 URL query 中提取 __params_key，重建 params
 		context.onRouteSync((query, params) => {
 			const paramsKey = query[PARAMS_KEY]
-			if (paramsKey) {
-				const resolved = paramsManager.peek(decodeURIComponent(paramsKey))
-				if (resolved) {
-					Object.assign(params, resolved)
-				}
-				// 从用户可见的 query 中移除内部 key
-				delete query[PARAMS_KEY]
-			}
+			if (!paramsKey) return
+
+			const resolved = paramsManager.peek(decodeURIComponent(paramsKey))
+			if (resolved) Object.assign(params, resolved)
+			// 从用户可见的 query 中移除内部 key
+			delete query[PARAMS_KEY]
 		})
 	}
 }

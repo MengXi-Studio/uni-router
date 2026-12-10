@@ -106,6 +106,7 @@
 | `--mx-tabbar-badge-dot-size` | `8px` | 红点尺寸 |
 | `--mx-tabbar-badge-font-size` | `10px` | 徽标字号 |
 | `--mx-tabbar-badge-min-width` | `16px` | 徽标最小宽度 |
+| `--mx-tabbar-badge-padding` | `0 3px` | 徽标内边距 |
 | `--mx-tabbar-badge-line-height` | `16px` | 徽标行高 |
 
 覆盖示例：

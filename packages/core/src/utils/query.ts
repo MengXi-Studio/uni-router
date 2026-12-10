@@ -62,6 +62,17 @@ export function isSameQuery(a: Record<string, string>, b: Record<string, string>
 export function createRouteLocation(base: { path: string; name?: string; meta: RouteMeta; query: Record<string, string>; fullPath: string; params?: ParamObject; _synced?: boolean }): RouteLocation {
 	const query = Object.freeze(base.query)
 	const params: Readonly<ParamObject> = base.params ? Object.freeze({ ...base.params }) : Object.freeze({})
+
+	/**
+	 * 读取原始 query 值，不存在或为空串时视为缺省
+	 *
+	 * 空串对三种解析方式都等价于「未提供」（布尔解析同样会回退到默认值），故统一在此处理。
+	 */
+	function readRaw(key: string): string | undefined {
+		const value = query[key]
+		return value === undefined || value === '' ? undefined : value
+	}
+
 	return {
 		path: base.path,
 		name: base.name,
@@ -72,24 +83,24 @@ export function createRouteLocation(base: { path: string; name?: string; meta: R
 		...(base._synced !== undefined && { _synced: base._synced }),
 
 		queryInt(key: string, defaultValue?: number): number | undefined {
-			const val = query[key]
-			if (val === undefined || val === '') return defaultValue
-			const parsed = parseInt(val, 10)
+			const value = readRaw(key)
+			if (value === undefined) return defaultValue
+			const parsed = parseInt(value, 10)
 			return isNaN(parsed) ? defaultValue : parsed
 		},
 
 		queryNumber(key: string, defaultValue?: number): number | undefined {
-			const val = query[key]
-			if (val === undefined || val === '') return defaultValue
-			const parsed = Number(val)
+			const value = readRaw(key)
+			if (value === undefined) return defaultValue
+			const parsed = Number(value)
 			return isNaN(parsed) ? defaultValue : parsed
 		},
 
 		queryBool(key: string, defaultValue?: boolean): boolean | undefined {
-			const val = query[key]
-			if (val === undefined) return defaultValue
-			if (val === 'true' || val === '1') return true
-			if (val === 'false' || val === '0') return false
+			const value = readRaw(key)
+			if (value === undefined) return defaultValue
+			if (value === 'true' || value === '1') return true
+			if (value === 'false' || value === '0') return false
 			return defaultValue
 		}
 	}

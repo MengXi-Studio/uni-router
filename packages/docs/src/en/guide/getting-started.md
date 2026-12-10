@@ -97,7 +97,7 @@ import router from './router'
 
 export function createApp() {
   const app = createSSRApp(App)
-  app.use(router) // Register $router and $route global properties
+  app.use(router) // Registers $Router / $Route (lowercase aliases only when unoccupied)
   return { app }
 }
 ```
@@ -182,10 +182,12 @@ async function goBack() {
 
 ### Options API
 
+`$Router` / `$Route` are uni-router-owned aliases and are always available. Lowercase `$router` / `$route` are registered only when unoccupied, so they never overwrite the built-in `vue-router` on H5.
+
 ```vue
 <template>
   <view>
-    <text>Current path: {{ $route.path }}</text>
+    <text>Current path: {{ $Route.path }}</text>
     <button @click="goAbout">Go to About</button>
   </view>
 </template>
@@ -194,10 +196,10 @@ async function goBack() {
 export default {
   methods: {
     goAbout() {
-      this.$router.push({ name: 'about', query: { id: '1' } })
+      this.$Router.push({ name: 'about', query: { id: '1' } })
     },
     goBack() {
-      this.$router.back()
+      this.$Router.back()
     }
   }
 }
@@ -221,25 +223,30 @@ export default {
 </template>
 
 <script setup>
-import { RouterLink } from '@meng-xi/uni-router'
+import RouterLink from '@meng-xi/uni-router/components/router-link/router-link.vue'
 </script>
 ```
+
+`RouterLink` is not exported from the package entry, so import the `.vue` file directly; alternatively configure auto-import via `easycom` in `pages.json`, or register it globally in `main.ts`. See [RouterLink](../component/router-link).
 
 ## Step 6: Handle Cold-Start Guards
 
 When a user directly enters a page via H5 URL / mini-program scene value / App deeplink, the page is loaded directly by the uni-app framework without going through the router's navigation, meaning guards (`beforeEach` etc.) are not executed. Use `guardRoute()` to retroactively execute the guard chain for the current page:
 
 ```ts
-// router/index.ts
-router.isReady().then(() => {
-  router.guardRoute(undefined, {
-    onAbort: () => {
-      // Guard aborted: page already loaded, cannot prevent entry. Manually redirect to safe page
-      router.relaunch({ name: 'home' })
-    }
+// App.vue
+import { onLaunch } from '@dcloudio/uni-app'
+import router from './router'
+
+onLaunch((options) => {
+  router.isReady().then(() => {
+    const launchPath = options?.path ? `/${options.path}` : undefined
+    router.guardRoute(launchPath, { onAbort: () => router.relaunch({ name: 'home' }) })
   })
 })
 ```
+
+When `onLaunch` fires, the page stack is empty and `currentRoute` is still `START_LOCATION` (path `/`), so passing `undefined` checks `/` instead of the real entry page. Take the real entry path from `options.path` instead (the value has no leading `/`, so add it manually).
 
 ::: tip Auto Route State Sync
 When `app.use(router)` is called, the router injects a global mixin that automatically calls `syncRoute()` on each page's `onShow` lifecycle to synchronize route state. Therefore, you **don't need** to manually call `syncRoute()` in `App.vue`'s `onShow`.
@@ -248,11 +255,12 @@ If you need to access route info in `onLoad` (which fires before `onShow`), you 
 
 ```ts
 import { onLoad } from '@dcloudio/uni-app'
-import { useRoute } from '@meng-xi/uni-router'
+import { useRouter, useRoute } from '@meng-xi/uni-router'
+
+const router = useRouter()
+const route = useRoute()
 
 onLoad(() => {
-  const route = useRoute()
-  // route.value may still be stale here, sync manually
   router.syncRoute()
   console.log(route.value.query)
 })

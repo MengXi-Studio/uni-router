@@ -25,11 +25,12 @@ export const routes: RouteConfig[] = [
 
 ```ts
 // router/index.ts
-import { createRouter } from '@meng-xi/uni-router'
+import { createRouter, InterceptorPlugin } from '@meng-xi/uni-router'
 import { routes } from './routes'
 
 const router = createRouter({
   routes,
+  plugins: [InterceptorPlugin],
   interceptUniApi: true // 拦截原生 API，防止绕过守卫
 })
 
@@ -74,7 +75,7 @@ async function handleLogin() {
     uni.setStorageSync('token', token)
 
     // 登录成功，返回原页面
-    const redirect = route.query.redirect as string
+    const redirect = route.value.query.redirect as string
     if (redirect) {
       // 用 replace 回到原页面，避免登录页留在栈中
       await router.replace(redirect)
@@ -295,7 +296,9 @@ async function goDetail(id: string) {
 // pages/detail/detail.vue（目标页）
 <script setup lang="ts">
 import { onLoad } from '@dcloudio/uni-app'
+import { useRoute } from '@meng-xi/uni-router'
 
+const route = useRoute()
 let eventChannel: any
 
 onLoad(() => {
@@ -319,7 +322,7 @@ async function handleUpdate() {
 async function handleDelete() {
   await deleteApi(/* ... */)
   // 通知发起页已删除
-  eventChannel?.emit('deleted', route.query.id)
+  eventChannel?.emit('deleted', route.value.query.id)
   router.back()
 }
 </script>
@@ -500,7 +503,7 @@ async function handleSave() {
 ```
 
 ::: tip 平台支持
-`onBeforeBack` 在 App（物理返回键 / 导航栏返回 / `uni.navigateBack`）与 H5（浏览器后退 / 后退手势）均生效；小程序原生返回无法拦截，只能通过 `onShow` + `syncRoute` 事后处理。iOS 侧滑需配置 `app.setSideSlipGesture('none')`。详见[平台兼容性](./compatibility)。
+`onBeforeBack` 在 App（物理返回键 / 导航栏返回 / `uni.navigateBack`）与 H5（浏览器后退 / 后退手势）均生效；小程序原生返回无法拦截，只能通过 `onShow` + `syncRoute` 事后处理。iOS 侧滑需配置 `app.setSideSlipGesture` 返回 `'none'` 禁用。详见[平台兼容性](./compatibility)。
 :::
 
 ## 数据预取
@@ -747,7 +750,7 @@ await safeBack(2, { name: 'home' }) // 栈不足时回首页
 
 ```ts
 // router/index.ts
-import { createRouter } from '@meng-xi/uni-router'
+import { createRouter, InterceptorPlugin } from '@meng-xi/uni-router'
 import { routes } from './routes'
 import { setupAuthGuard } from './guards/auth'
 import { setupPermissionGuard } from './guards/permission'
@@ -758,6 +761,7 @@ import { setupMaintenanceGuard } from './guards/maintenance'
 
 const router = createRouter({
   routes,
+  plugins: [InterceptorPlugin],
   interceptUniApi: true,
   guardTimeout: 15000 // 守卫中有网络请求，调大超时
 })

@@ -97,7 +97,7 @@ import router from './router'
 
 export function createApp() {
   const app = createSSRApp(App)
-  app.use(router) // 注册 $router 和 $route 全局属性
+  app.use(router) // 注册 $Router / $Route 全局属性（小写 $router / $route 仅在未被占用时兼容注册）
   return { app }
 }
 ```
@@ -182,10 +182,12 @@ async function goBack() {
 
 ### 选项式 API
 
+`$Router` / `$Route` 是 uni-router 专属别名，始终可用；小写 `$router` / `$route` 仅在未被 H5 内置 `vue-router` 等框架占用时兼容注册。
+
 ```vue
 <template>
   <view>
-    <text>当前路径：{{ $route.path }}</text>
+    <text>当前路径：{{ $Route.path }}</text>
     <button @click="goAbout">前往关于页</button>
   </view>
 </template>
@@ -194,10 +196,10 @@ async function goBack() {
 export default {
   methods: {
     goAbout() {
-      this.$router.push({ name: 'about', query: { id: '1' } })
+      this.$Router.push({ name: 'about', query: { id: '1' } })
     },
     goBack() {
-      this.$router.back()
+      this.$Router.back()
     }
   }
 }
@@ -221,25 +223,30 @@ export default {
 </template>
 
 <script setup>
-import { RouterLink } from '@meng-xi/uni-router'
+import RouterLink from '@meng-xi/uni-router/components/router-link/router-link.vue'
 </script>
 ```
+
+`RouterLink` 不从包入口导出，需直接引入 `.vue` 文件；也可在 `pages.json` 的 `easycom` 中配置自动引入，或在 `main.ts` 中全局注册。详见 [RouterLink](../component/router-link)。
 
 ## 第六步：处理冷启动守卫
 
 当用户通过 H5 URL / 小程序场景值 / App deeplink 直接进入页面时，页面由 uni-app 框架直接加载，不经过路由器导航，守卫（`beforeEach` 等）未执行。使用 `guardRoute()` 可对当前页面补执行守卫链：
 
 ```ts
-// router/index.ts
-router.isReady().then(() => {
-  router.guardRoute(undefined, {
-    onAbort: () => {
-      // 守卫中止：页面已加载无法阻止，手动跳转到安全页面
-      router.relaunch({ name: 'home' })
-    }
+// App.vue
+import { onLaunch } from '@dcloudio/uni-app'
+import router from './router'
+
+onLaunch((options) => {
+  router.isReady().then(() => {
+    const launchPath = options?.path ? `/${options.path}` : undefined
+    router.guardRoute(launchPath, { onAbort: () => router.relaunch({ name: 'home' }) })
   })
 })
 ```
+
+`onLaunch` 触发时页面栈为空，`currentRoute` 仍是 `START_LOCATION`（path 为 `/`），直接传 `undefined` 会校验 `/` 而不是真实入口页，因此需从 `options.path` 取真实入口路径传入（该值不含前导 `/`，需手动补全）。
 
 ::: tip 路由状态自动同步
 `app.use(router)` 安装时，路由器会注入全局 mixin，在每个页面 `onShow` 时自动调用 `syncRoute()` 同步路由状态。因此你**无需**手动在 `App.vue` 的 `onShow` 中调用 `syncRoute()`。
@@ -248,11 +255,12 @@ router.isReady().then(() => {
 
 ```ts
 import { onLoad } from '@dcloudio/uni-app'
-import { useRoute } from '@meng-xi/uni-router'
+import { useRouter, useRoute } from '@meng-xi/uni-router'
+
+const router = useRouter()
+const route = useRoute()
 
 onLoad(() => {
-  const route = useRoute()
-  // 此时 route.value 可能还是旧值，手动同步
   router.syncRoute()
   console.log(route.value.query)
 })

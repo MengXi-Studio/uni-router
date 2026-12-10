@@ -12,12 +12,12 @@ router.push({ name: 'about' })
   ▼
 ┌─────────────────────────────────────────────────────────┐
 │ 1. performNavigation()                                  │
-│    ├─ await pendingNavigation (concurrency queueing)    │
-│    ├─ enrichLocationWithParams() handle params          │
+│    ├─ requirePluginForLocation() check plugins          │
+│    ├─ pluginHooks.enrichLocation() inject keys          │
 │    ├─ matcher.resolve() resolve to RouteLocation        │
-│    ├─ extractAnimation() / extractEvents() extract opts │
+│    ├─ pluginHooks.afterResolve() extract data           │
 │    ├─ duplicate navigation check (push only)            │
-│    └─ set pendingNavigation                             │
+│    └─ executeNavigation() guards + navigation           │
 └─────────────────────────────────────────────────────────┘
   │
   ▼
@@ -59,8 +59,8 @@ router.push({ name: 'about' })
   │
   ▼
 ┌─────────────────────────────────────────────────────────┐
-│ 4. Cleanup                                              │
-│    └─ clear pendingNavigation (in finally)              │
+│ 4. Wrap-up                                              │
+│    └─ task settles, queue advances                      │
 └─────────────────────────────────────────────────────────┘
 ```
 
@@ -68,35 +68,39 @@ router.push({ name: 'about' })
 
 This is the entry point of navigation, responsible for preparation.
 
-### 1.1 Concurrent Navigation Queueing
+### 1.1 Serial Navigation Queue
+
+All navigations (`push` / `replace` / `relaunch` / `back`) are enqueued at the entry point:
 
 ```ts
-if (this.pendingNavigation) {
-  await this.pendingNavigation.catch(() => {})
+private enqueueNavigation<T>(task: () => Promise<T>): Promise<T> {
+  const run = this.navigationQueue.then(task, task)
+  this.navigationQueue = run.then(() => undefined, () => undefined)
+  return run
 }
 ```
 
-If the previous navigation hasn't completed, the current navigation will wait. This ensures only one navigation is in progress at a time, avoiding page stack corruption.
+`navigationQueue` starts as `Promise.resolve()`; new tasks are appended via `.then(task, task)`. This ensures all navigations run serially in call order, avoiding page stack corruption.
 
 ```
 push(a) starts ──────────────── completes
             push(b) waits ──────── starts ──── completes
 ```
 
-::: tip Errors Already Handled
-When waiting, `.catch(() => {})` swallows errors from the previous navigation because they've already been notified via the `onError` mechanism. The current navigation should not fail due to a previous failure.
+::: tip Failures Don't Block Later Tasks
+`.then(task, task)` starts the next task whether the previous one succeeded or failed. The previous error is already reported via `onError`, so the current navigation is unaffected, and there is no global pending state.
 :::
 
-### 1.2 Handling params
+### 1.2 Plugin Enrichment (onEnrichLocation)
 
 ```ts
-const enrichedLocation = this.enrichLocationWithParams(location)
+const enrichedLocation = this.pluginHooks.enrichLocation(location)
 ```
 
-If `location` contains `params`, this step will:
-1. Store `params` in `ParamsManager` (in-memory Map or storage)
-2. Generate a random key
-3. Inject the key into `location.query.__params_key`
+The router doesn't own this method; `enrichLocation` runs the hooks registered by plugins via `onEnrichLocation`:
+
+- **ParamsPlugin**: stores `params` in `ParamsManager` (in-memory Map or storage), generates a random key, and injects `location.query.__params_key`
+- **ChannelPlugin**: injects `__nav_id` when `useUniEventChannel: true` is enabled, generating the navigation identifier for the built-in channel
 
 ```
 Input: { path: 'detail', params: { id: 123 } }
@@ -116,6 +120,8 @@ const to = this.matcher.resolve(enrichedLocation)
 - **Name form**: Look up `RouteConfig` by `name` to get `path` and `meta`
 - **query**: Merge `location.query` with query from URL string
 - **params**: Read actual parameters from `__params_key`
+
+`matcher.resolve()` reads `__params_key` through `ParamsManager.peek()` (no deletion), so `to.params` already carries the parameters before navigation starts.
 
 ```
 Input: { name: 'about', query: { id: '1' } }
@@ -137,7 +143,7 @@ if (mode === 'push' && this.isSameRouteLocation(to, from)) {
 }
 ```
 
-Compares `path` + `name` + `query`; if all match, it's considered a duplicate.
+Compares `path` + `name` + `query` + `params`; if all match, it's considered a duplicate. Internal fields starting with `__` in the query or `params` (`__nav_id`, `__navId`, etc.) are generated during navigation or written after a successful one, and are ignored.
 
 ::: warning Why Only push Checks
 - `replace`: Often used to refresh the current page
@@ -205,39 +211,41 @@ push(protected) → beforeEach redirects to login
 
 ### 2.5 Calling uni API
 
-After all guards pass, **first** call `setCurrentRoute(to)` to update the current route in advance, **then** call the corresponding uni API based on `mode`:
+After all guards pass, **first** run routeSync hooks and call `setCurrentRoute()` to update the current route in advance, **then** call the corresponding uni API based on `mode`:
 
 ```ts
 // Update currentRoute in advance so target page's onLoad/onShow sees the full target route (with name/params)
-// syncRoute's dedup mechanism will skip duplicate syncs in onShow, preserving the full route set here
-this.routeState.setCurrentRoute(to)
+// Run routeSync hooks first to move internal keys like __nav_id from query into params
+const toWithSyncedParams = this.applySyncHooks(to)
+this.routeState.setCurrentRoute(toWithSyncedParams)
 
 try {
-  const navOptions = {
-    path: to.path,
-    meta: to.meta,
-    // The actual navigation URL needs __params_key appended back to query (to.query was cleaned by matcher and doesn't contain internal key)
-    // so that syncCurrentRoute can read the key from URL to rebuild params when back() returns
-    query: paramsKey ? { ...to.query, [PARAMS_KEY]: paramsKey } : to.query,
-    animation,
-    events
-  }
+  // Build navigation options (query is a mutable copy); plugins then inject internal keys in onPrepareNavigation
+  const navOptions = this.createNavOptions(to)
+  const prepareCtx = { to, from, mode, pluginData, query: navOptions.query!, options: navOptions }
+  this.pluginHooks.prepareNavigation(prepareCtx)
 
+  let nativeEventChannel: EventChannel | undefined
   if (mode === 'push') {
-    eventChannel = await navigateTo(navOptions)  // returns eventChannel
+    nativeEventChannel = await navigateTo(navOptions)  // returns eventChannel
   } else if (mode === 'replace') {
     await replaceTo(navOptions)
   } else {
     await relaunchTo(navOptions)
   }
+
+  this.guardManager.runAfterGuards(to, from)
+
+  return { ...to, eventChannel: nativeEventChannel }
 } catch (error) {
-  // API call failed, rollback currentRoute
+  // API failure: roll back currentRoute → run abort hooks → fail with NAVIGATION_API_ERROR (triggers afterEach and onError)
   this.routeState.setCurrentRoute(from)
-  throw error
+  this.pluginHooks.runAbortHooks(pluginData)
+  return this.failNavigation(to, from, RouterErrorCode.NAVIGATION_API_ERROR, undefined, isUniApiError(error) ? error : undefined)
 }
 ```
 
-`navigateTo` / `replaceTo` / `relaunchTo` internally choose `switchTab` or the corresponding API based on `meta.isTab`.
+`navigateTo` / `replaceTo` / `relaunchTo` internally choose `switchTab` or the corresponding API based on `meta.isTab`. Internal keys such as `__params_key` / `__nav_id` are written into `ctx.query` (that is, `navOptions.query`) by plugins in `onPrepareNavigation`, so they end up in the actual navigation URL and params can be rebuilt when `back()` returns.
 
 ::: tip markRouterCall
 Before each uni API call, `markRouterCall()` is executed to mark that this call comes from the router. When `interceptUniApi` is enabled, the interceptor uses this mark to avoid circular interception.
@@ -271,20 +279,26 @@ return to                        // other modes
 `back()` doesn't go through `performNavigation`; it has an independent flow:
 
 ```
-router.back(delta)
+router.back(delta, options)
   │
-  ├─ await pendingNavigation
+  ├─ enqueue into navigationQueue (shared with push / replace / relaunch)
   │
-  ├─ read page stack getCurrentPages()
+  ├─ argument and stack validation
+  │   ├─ animation used without AnimationPlugin → PLUGIN_REQUIRED
+  │   ├─ delta not a positive integer → NAVIGATION_CANCELLED
+  │   └─ read page stack getCurrentPages(), not enough pages → NAVIGATION_CANCELLED
+  │
   ├─ calculate target: pages[length - 1 - delta]
-  ├─ stack insufficient → throw NAVIGATION_CANCELLED
-  │
   ├─ matcher.resolve(targetPath) resolve target
+  │
+  ├─ onBeforeBack guards (return false aborts the back navigation)
   │
   ├─ guard chain (same as executeNavigation)
   │   ├─ beforeEach
   │   ├─ beforeResolve
   │   └─ (no beforeEnter, since returning to existing page)
+  │
+  ├─ prepareNavigation hooks (plugins modify navOptions, e.g. inject animation)
   │
   ├─ goBack(delta, animation) call uni.navigateBack
   │
@@ -351,26 +365,17 @@ But `onRouteChange` is a purely observational subscription; state sync should al
 ### Queueing Mechanism
 
 ```ts
-// performNavigation
-if (this.pendingNavigation) {
-  await this.pendingNavigation.catch(() => {})
-}
-// ... preparation work ...
-this.pendingNavigation = navigationPromise
-try {
-  return await navigationPromise
-} finally {
-  if (this.pendingNavigation === navigationPromise) {
-    this.pendingNavigation = null
-  }
-}
+// enqueueNavigation: push / replace / relaunch / back all go through this
+const run = this.navigationQueue.then(task, task)
+this.navigationQueue = run.then(() => undefined, () => undefined)
+return run
 ```
 
 ### Guarantees
 
-1. **Serial execution**: Only one navigation in progress at a time
-2. **Error isolation**: Previous navigation failure doesn't affect the next
-3. **State consistency**: `pendingNavigation` is cleared in `finally`, so no residue even on exceptions
+1. **Serial execution**: All navigations run in call order, one task at a time
+2. **Error isolation**: `.then(task, task)` starts the next task even after a failure, so a failed task never blocks later navigations
+3. **No global state**: There is no pending field; the queue itself is the state and advances automatically when a task settles
 
 ::: warning Triggering Navigation in Guards
 Calling `router.push()` in a guard causes the current navigation to wait for the new navigation, while the new navigation waits for the current guard to complete, forming a deadlock.
@@ -429,9 +434,9 @@ During navigation:
   → Actual navigation URL: /detail?__params_key=key
   → route.query does not contain __params_key (matcher removed it during resolution)
 
-Target page reads (first entry after push):
-  route.params = ParamsManager.get(key)
-  → get is lazy cleanup: deletes the key after reading (prevents duplicate reads)
+Target page reads:
+  route.params comes directly from currentRoute (written before navigation starts)
+  ParamsManager.get(key) returns undefined and deletes the key only when the page is no longer in the stack
 
 back() returns to original page:
   → syncCurrentRoute reads __params_key from URL
@@ -439,15 +444,15 @@ back() returns to original page:
   → rebuilds route.params
 
 Page close / syncRoute:
-  → ParamsManager.cleanupStale() cleans invalid keys
+  → ParamsManager.cleanupStale() cleans invalid keys (skipped when the page stack is empty)
 
 Router init:
-  → ParamsManager.cleanupAll() clears all residuals
+  → no longer clears params; stale entries are handled by cleanupStale() and peek's lazy reads
 ```
 
 ::: tip peek vs get
-- `get(key)`: Deletes the key after reading, preventing duplicate reads. Suitable for first read after `push`.
-- `peek(key)`: Reads without deleting. Suitable for rebuilding params on the original page after `back()`, since the user may `back` to the same page repeatedly.
+- `get(key)`: returns `undefined` and deletes the key only when the page is no longer in the stack; a normal read does not delete. The navigation flow never calls `get()`.
+- `peek(key)`: reads without deleting; used by `matcher.resolve()` and `syncCurrentRoute` to rebuild params.
 :::
 
 ## Complete Sequence Example
@@ -485,7 +490,7 @@ Taking "unauthenticated user accessing a protected page" as an example:
    ├─ afterEach(login, home)
    └─ return RouteLocation(login)
 
-6. Cleanup pendingNavigation
+6. Task settles, queue advances to the next navigation
 ```
 
 ## Next Steps

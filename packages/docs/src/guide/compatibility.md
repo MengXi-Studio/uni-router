@@ -88,21 +88,24 @@ await router.push({ name: 'user', query: { tab: 'profile' } })
 
 ### 应对方案
 
-**方案 1：用 `params` 传递（推荐）**
+**方案 1：用 `params` 传递首次进入的数据**
 
 ```ts
-// params 通过内部 Map 存储，不依赖 URL
+// params 在导航前写入 currentRoute，首次进入 TabBar 页可读取
 await router.push({ name: 'user', params: { tab: 'profile' } })
 
-// 目标页面
+// 目标页面（首次进入）
 const route = useRoute()
-console.log(route.params.tab) // 'profile'
+console.log(route.value.params.tab) // 'profile'
 ```
 
-::: warning params 的局限
-`params` 依赖 `__params_key` 注入到 URL query。但 `switchTab` 不支持 query，因此 **TabBar 页面实际上也无法接收 params**。
+::: warning params 在 TabBar 页面的局限
+`params` 依赖 `__params_key` 注入 URL query，而 `switchTab` 不携带 query，`__params_key` 不会随 `switchTab` 的 URL 传递：
 
-这是 uni-app 的硬限制。TabBar 页面间的数据传递需依赖全局状态（Pinia/Vuex）或 storage。
+- **首次进入** TabBar 页：params 在导航前已写入 `currentRoute`，`route.params` 可正常读取
+- **刷新或返回后**：无法从 URL 重建 params
+
+关键数据请改用全局状态（Pinia/Vuex）或 storage；非 TabBar 页面可改用 query 传参，或为 params 开启 `persistent: true` 以便刷新后从 storage 恢复。
 :::
 
 **方案 2：全局状态管理**
@@ -177,8 +180,9 @@ router.onBeforeBack((to, from) => {
 | --- | --- | --- | --- |
 | 物理返回键 / 导航栏返回 / `uni.navigateBack` | ✅ `onBackPress` 接入 | — | ❌ |
 | 浏览器后退按钮 / 后退手势 | — | ✅ `popstate` 接入 | — |
-| iOS 边缘滑动返回 | ⚠️ 需 `setSideSlipGesture('none')` | — | — |
-| `router.back()` / 程序化 `uni.navigateBack` | ✅ | ✅ | ✅（需注册 `InterceptorPlugin`） |
+| iOS 边缘滑动返回 | ⚠️ 需配置 `app.setSideSlipGesture` 返回 `'none'` | — | — |
+| `router.back()` | ✅ | ✅ | ✅（自身执行守卫链，无需插件） |
+| 外部直接调用 `uni.navigateBack` | ✅ | ✅ | ⚠️ 需注册 `InterceptorPlugin`（且 `interceptUniApi: true`）才会进入守卫链 |
 
 ### 未支持：小程序原生返回
 
@@ -379,7 +383,7 @@ router.push({ name: 'user', params: { profile: { name: 'Tom' } } })
 ```ts
 // 页面内根据参数渲染不同内容
 const route = useRoute()
-const userId = computed(() => route.query.id)
+const userId = computed(() => route.value.query.id)
 ```
 
 ## 限制九：EventChannel 仅 push 可用
@@ -449,9 +453,12 @@ import { useRouter } from '@meng-xi/uni-router'
 
 const router = useRouter()
 
-onLaunch(() => {
+onLaunch((options) => {
   router.isReady().then(() => {
-    router.guardRoute(undefined, {
+    // onLaunch 时页面栈为空，currentRoute 仍是 START_LOCATION；
+    // 传入 options.path 才能校验真实入口页
+    const launchPath = options?.path ? `/${options.path}` : undefined
+    router.guardRoute(launchPath, {
       onAbort: (failure) => {
         // 守卫中止（如未登录），跳转到安全页面
         console.warn('冷启动守卫中止:', failure.code)

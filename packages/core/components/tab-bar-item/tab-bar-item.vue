@@ -6,9 +6,9 @@
 			</slot>
 
 			<!-- 小红点：dot 优先于 badge -->
-			<view v-if="dot" class="mx-tabbar__dot" :style="badgeColor ? { backgroundColor: badgeColor } : undefined" />
+			<view v-if="dot" class="mx-tabbar__dot" :style="badgeStyle" />
 
-			<view v-else-if="badgeText" class="mx-tabbar__badge" :style="badgeColor ? { backgroundColor: badgeColor } : undefined">{{ badgeText }}</view>
+			<view v-else-if="badgeText" class="mx-tabbar__badge" :style="badgeStyle">{{ badgeText }}</view>
 		</view>
 
 		<text class="mx-tabbar__text" :style="{ color: textColor }">
@@ -49,16 +49,16 @@ const isActive = computed(() => {
 
 const textColor = computed(() => (isActive.value ? ctx.selectedColor.value : ctx.color.value))
 
+/** 徽标 / 小红点背景色（未指定时沿用样式表中的默认色） */
+const badgeStyle = computed(() => (props.badgeColor ? { backgroundColor: props.badgeColor } : undefined))
+
 /** 徽标文本（dot 时不渲染文本，仅占位判断） */
 const badgeText = computed(() => {
-	if (props.dot) return ''
 	const badge = props.badge
-	if (badge === undefined || badge === null || badge === '') return ''
-	if (typeof badge === 'number') {
-		if (badge <= 0) return ''
-		if (props.badgeMax && badge > props.badgeMax) return `${props.badgeMax}+`
-		return String(badge)
-	}
+	if (props.dot || badge === undefined || badge === null || badge === '') return ''
+	if (typeof badge !== 'number') return String(badge)
+	if (badge <= 0) return ''
+	if (props.badgeMax && badge > props.badgeMax) return `${props.badgeMax}+`
 	return String(badge)
 })
 
@@ -67,7 +67,7 @@ async function onClick() {
 	if (isActive.value) return
 
 	const idx = index.value
-	const interceptor = ctx?.beforeChange?.value
+	const interceptor = ctx.beforeChange.value
 	// 拦截器：返回 false 或抛异常则中止切换（快照 props 作为不可变入参）
 	if (interceptor) {
 		try {
@@ -85,9 +85,9 @@ async function onClick() {
 		} else {
 			await router.push(props.to)
 		}
-		ctx?.notifyChange?.({ ...props }, idx)
+		ctx.notifyChange({ ...props }, idx)
 	} catch (error) {
-		ctx?.notifyError?.(error as NavigationFailure)
+		ctx.notifyError(error as NavigationFailure)
 	}
 }
 

@@ -25,11 +25,12 @@ export const routes: RouteConfig[] = [
 
 ```ts
 // router/index.ts
-import { createRouter } from '@meng-xi/uni-router'
+import { createRouter, InterceptorPlugin } from '@meng-xi/uni-router'
 import { routes } from './routes'
 
 const router = createRouter({
   routes,
+  plugins: [InterceptorPlugin],
   interceptUniApi: true // Intercept native APIs to prevent bypassing guards
 })
 
@@ -74,7 +75,7 @@ async function handleLogin() {
     uni.setStorageSync('token', token)
 
     // Login success, return to original page
-    const redirect = route.query.redirect as string
+    const redirect = route.value.query.redirect as string
     if (redirect) {
       // Use replace to return, avoiding login page staying in stack
       await router.replace(redirect)
@@ -295,7 +296,9 @@ async function goDetail(id: string) {
 // pages/detail/detail.vue (target page)
 <script setup lang="ts">
 import { onLoad } from '@dcloudio/uni-app'
+import { useRoute } from '@meng-xi/uni-router'
 
+const route = useRoute()
 let eventChannel: any
 
 onLoad(() => {
@@ -319,7 +322,7 @@ async function handleUpdate() {
 async function handleDelete() {
   await deleteApi(/* ... */)
   // Notify initiating page of deletion
-  eventChannel?.emit('deleted', route.query.id)
+  eventChannel?.emit('deleted', route.value.query.id)
   router.back()
 }
 </script>
@@ -500,7 +503,7 @@ async function handleSave() {
 ```
 
 ::: tip Platform Support
-`onBeforeBack` works on App (physical back / navigation-bar back / `uni.navigateBack`) and H5 (browser back / back gesture); mini-program native back cannot be intercepted and can only be handled after the fact via `onShow` + `syncRoute`. For iOS swipe, configure `app.setSideSlipGesture('none')`. See [Platform Compatibility](./compatibility).
+`onBeforeBack` works on App (physical back / navigation-bar back / `uni.navigateBack`) and H5 (browser back / back gesture); mini-program native back cannot be intercepted and can only be handled after the fact via `onShow` + `syncRoute`. For iOS swipe, configure `app.setSideSlipGesture` to return `'none'` to disable it. See [Platform Compatibility](./compatibility).
 :::
 
 ## Data Preloading
@@ -752,7 +755,7 @@ Combine all guards together:
 
 ```ts
 // router/index.ts
-import { createRouter } from '@meng-xi/uni-router'
+import { createRouter, InterceptorPlugin } from '@meng-xi/uni-router'
 import { routes } from './routes'
 import { setupAuthGuard } from './guards/auth'
 import { setupPermissionGuard } from './guards/permission'
@@ -763,6 +766,7 @@ import { setupMaintenanceGuard } from './guards/maintenance'
 
 const router = createRouter({
   routes,
+  plugins: [InterceptorPlugin],
   interceptUniApi: true,
   guardTimeout: 15000 // Guards have network requests, increase timeout
 })

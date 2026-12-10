@@ -404,7 +404,7 @@ const routes = [
 // #ifdef APP-PLUS
 const route = useRoute()
 const cachedPages = computed(() => {
-  return route.meta.keepAlive ? [route.path] : []
+  return route.value.meta.keepAlive ? [route.value.path] : []
 })
 // #endif
 ```

@@ -12,13 +12,14 @@ interface RouteConfig {
   name?: string             // Route name (recommended)
   meta?: RouteMeta          // Route meta info
   beforeEnter?: NavigationGuard | NavigationGuard[]  // Route-exclusive guard
-  [key: string]: any        // Custom extension properties
 }
 ```
 
+The core type has no index signature. To add custom fields, use `meta` (optionally with module augmentation).
+
 ### path
 
-Page path, must match the declaration in `pages.json` **exactly** (without leading `/`):
+Page path, must be consistent with the declaration in `pages.json`. A leading `/` is optional (`normalizePath` adds it), so `pages/x` and `/pages/x` are equivalent:
 
 ```ts
 // pages.json
@@ -37,20 +38,20 @@ const routes: RouteConfig[] = [
 ```
 
 ::: warning Path Consistency
-`path` must match `pages.json` exactly, otherwise route matching fails. Common errors:
+`path` must be consistent with the page path in `pages.json`, otherwise route matching fails. A leading `/` is optional, but a trailing `/` is not stripped. Common errors:
 
 ```ts
-// ❌ Error: missing pages/ prefix
+// ❌ Error: missing pages/ prefix (not added automatically)
 { path: 'about/about' }
-
-// ❌ Error: extra leading /
-{ path: '/pages/about/about' }
 
 // ❌ Error: incomplete path
 { path: 'pages/about' }
 
 // ✅ Correct
 { path: 'pages/about/about' }
+
+// ✅ Also correct: leading / is optional
+{ path: '/pages/about/about' }
 ```
 :::
 
@@ -124,7 +125,7 @@ Route-exclusive guard, see [Route Guards - beforeEnter](./guards#beforeenter-rou
 ## Creating a Router
 
 ```ts
-import { createRouter } from '@meng-xi/uni-router'
+import { createRouter, InterceptorPlugin } from '@meng-xi/uni-router'
 
 const router = createRouter({
   routes: [
@@ -139,8 +140,9 @@ const router = createRouter({
       meta: { title: 'About', requireAuth: true }
     }
   ],
+  plugins: [InterceptorPlugin], // Register the interceptor plugin
   strict: true,           // Strict mode
-  interceptUniApi: true,  // Intercept native API
+  interceptUniApi: true,  // Intercept native APIs (requires InterceptorPlugin)
   guardTimeout: 15000,    // Guard timeout
   readyTimeout: 5000      // Ready timeout
 })
@@ -152,7 +154,7 @@ const router = createRouter({
 | --- | --- | --- | --- |
 | `routes` | `RouteConfig[]` | - | Route configuration array (required) |
 | `strict` | `boolean` | `true` | Strict mode, unmatched named routes throw error |
-| `interceptUniApi` | `boolean` | `false` | Intercept `uni.navigateTo` and other native APIs |
+| `interceptUniApi` | `boolean` | `false` | Intercept `uni.navigateTo` and other native APIs (requires `InterceptorPlugin`; otherwise only a warning is logged and it has no effect) |
 | `guardTimeout` | `number` | `10000` | Guard timeout (ms) |
 | `readyTimeout` | `number` | `0` | Router ready timeout (ms), `0` means never timeout |
 
@@ -201,7 +203,7 @@ Uni Router supports both path and name matching.
 ```ts
 // String form
 router.push('pages/about/about')
-router.push('/pages/about/about') // Auto-adds /
+router.push('/pages/about/about') // Leading / is optional
 router.push('pages/about/about?id=1') // With query
 
 // Object form
@@ -212,10 +214,12 @@ router.push({ path: 'pages/about/about', query: { id: '1' } })
 #### Path Normalization
 
 ```ts
-// The following are equivalent
+// The following two forms are equivalent (leading / is added automatically)
 router.push('pages/about/about')
 router.push('/pages/about/about')
-router.push('pages/about/about/') // Trailing / is ignored
+
+// A trailing / is not stripped, so keep it consistent with pages.json
+router.push('pages/about/about/') // Not equivalent to pages/about/about
 ```
 
 #### Query Parsing
@@ -366,16 +370,18 @@ Use `@meng-xi/vite-plugin` to auto-generate route configurations and type declar
 
 ```ts
 // vite.config.ts
-import uniRouter from '@meng-xi/vite-plugin'
+import { defineConfig } from 'vite'
+import { generateRouter } from '@meng-xi/vite-plugin'
 
-export default {
+export default defineConfig({
   plugins: [
-    uniRouter({
+    generateRouter({
       pagesJsonPath: 'src/pages.json',
-      outputDir: 'src/router'
+      outputPath: 'src/router.config.ts',
+      dts: true // Optional: also generate type declarations
     })
   ]
-}
+})
 ```
 
 See [Auto Generate Routes](./auto-generate).
