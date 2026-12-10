@@ -2,42 +2,39 @@
 
 ### 新增
 
-- **`$Router` / `$Route` 全局属性** - `app.use(router)` 时始终注册这两个 uni-router 专属别名，解决 H5 平台内置 vue-router 占用 `$router` / `$route` 后 Options API 无法访问路由器的问题；小写别名仅在未被占用时兼容注册，原有代码保持可用
+- **`$Router` / `$Route` 全局属性** - `app.use(router)` 时始终注册这两个 uni-router 专属别名，解决 H5 平台内置 vue-router 占用 `$router` / `$route` 后 Options
+  API 无法访问路由器的问题；小写别名仅在未被占用时兼容注册，原有代码保持可用
 
 ### 修复
 
-- **持久化 params 在应用启动时被清空** - 移除构造函数中的 `paramsManager.cleanupAll()`，修复 H5 刷新后当前 URL 携带的 `__params_key` 已无法从 storage 还原、与文档中「`persistent: true`
-  刷新不丢失」不一致的问题
-  - **补充根因**：仅移除 `cleanupAll()` 仍不够。H5 冷启动首个 `onShow` 触发时页面栈尚未建立，`syncRoute()`
-    读到路径为 `/` 并判定「页面已切换」，既把初始化时从 URL 还原的路由回滚，又调用 `cleanupStale()` 在空页面栈下把仍在 URL 中使用的持久化 params 全部删除
+- **持久化 params 在应用启动时被清空** - 移除构造函数中的 `paramsManager.cleanupAll()`，修复 H5 刷新后当前 URL 携带的 `__params_key` 已无法从 storage 还原、与文档中「`persistent: true` 刷新不丢失」不一致的问题
+  - **补充根因**：仅移除 `cleanupAll()` 仍不够。H5 冷启动首个 `onShow` 触发时页面栈尚未建立，`syncRoute()` 读到路径为 `/` 并判定「页面已切换」，既把初始化时从 URL 还原的路由回滚，又调用 `cleanupStale()`
+    在空页面栈下把仍在 URL 中使用的持久化 params 全部删除
   - `syncRoute()` 与 `cleanupStale()` 增加空页面栈防护：页面栈为空时跳过同步与清理
   - 失效 params 改由 `routeSync` 的 `cleanupStale` 与 `peek` 的惰性读取负责清理，storage 不再在启动时被整体抹除
   - 涉及文件：`router/index.ts`（构造流程）、`router/sync.ts`、`plugins/params/params-manager.ts`
-- **初始化未执行 routeSync hooks（H5 冷启动路由状态错误）** - `initRoute()` 改为按可用信息还原路由：页面栈非空时调用 `routeSync.syncCurrentRoute()`；H5 且页面栈为空时用当前 URL 的
-  path / query 调用新增的 `routeSync.syncFromLocation()`；其余情况回落到 `initCurrentRoute('/', {}, {})`
+- **初始化未执行 routeSync hooks（H5 冷启动路由状态错误）** - `initRoute()` 改为按可用信息还原路由：页面栈非空时调用 `routeSync.syncCurrentRoute()`；H5 且页面栈为空时用当前 URL 的 path / query 调用新增的
+  `routeSync.syncFromLocation()`；其余情况回落到 `initCurrentRoute('/', {}, {})`
   - 修复冷启动（uni-app 尚未建立页面栈）时路由停留在 `/`、`params` 与 `navId` 未按 URL 恢复的问题，使刷新后的 `route.params` 与导航后的读取行为一致
   - 新增 `getH5LocationPath()` / `getH5LocationQuery()`（`utils/path.ts`），`router/back-guard.ts` 中重复的本地实现改为复用
   - 涉及文件：`router/index.ts`、`router/sync.ts`、`router/type.ts`（`RouteSync.syncFromLocation`）、`router/back-guard.ts`、`utils/path.ts`、`utils/index.ts`
-- **并发导航未真正排队** - 原 `pendingNavigation` 仅在导航开始时做一次检查，同一 tick 内连续调用 `push` / `replace` / `relaunch` / `back`
-  仍会并行进入守卫链与页面栈操作。改为 `navigationQueue` 串行队列，所有导航按调用顺序依次执行，单个任务失败不会中断后续任务
+- **并发导航未真正排队** - 原 `pendingNavigation` 仅在导航开始时做一次检查，同一 tick 内连续调用 `push` / `replace` / `relaunch` / `back` 仍会并行进入守卫链与页面栈操作。改为 `navigationQueue`
+  串行队列，所有导航按调用顺序依次执行，单个任务失败不会中断后续任务
   - 涉及文件：`router/index.ts`（`enqueueNavigation`、`executeBack`）
-- **拦截器转发导航未捕获 rejection** - 拦截 `uni.navigateTo` / `redirectTo` / `switchTab` / `reLaunch` /
-  `navigateBack` 后转发的 Promise 未附加 `catch`，守卫中止时会额外产生未处理的 Promise rejection。新增 `consumeNavigationPromise()`
-  统一消化，错误仍由 `router.onError` 上报，错误上报语义不变
+- **拦截器转发导航未捕获 rejection** - 拦截 `uni.navigateTo` / `redirectTo` / `switchTab` / `reLaunch` / `navigateBack` 后转发的 Promise 未附加 `catch`，守卫中止时会额外产生未处理的 Promise rejection。新增
+  `consumeNavigationPromise()` 统一消化，错误仍由 `router.onError` 上报，错误上报语义不变
   - 涉及文件：`plugins/interceptor/install.ts`
 - **`back(delta)` 非法值抛 TypeError 并访问越界页面** - `delta` 非正整数（`0`、负数、小数、`NaN`）时直接抛出
   `NavigationFailure`（`NAVIGATION_CANCELLED`，`Cannot go back: delta must be a positive integer`），不再进入页面栈计算
-- **params 失效判定子串误匹配** - `isPageInStack()` 原以 `fullPath` 子串判断页面是否仍在栈中，`/user/1` 会误命中
-  `/user/10`，导致 params 被提前清理。改为解析 `$page.fullPath` 的 query 后精确比较 `__params_key`，无 `$page` 时回退
-  `page.options?.__params_key`
+- **params 失效判定子串误匹配** - `isPageInStack()` 原以 `fullPath` 子串判断页面是否仍在栈中，`/user/1` 会误命中 `/user/10`，导致 params 被提前清理。改为解析 `$page.fullPath` 的 query 后精确比较 `__params_key`，无
+  `$page` 时回退 `page.options?.__params_key`
   - 涉及文件：`plugins/params/helpers/index.ts`
 
 ### 优化
 
-- **重复导航检测纳入 `params` 并忽略内部字段** - `push` 的重复判定由「path + name + query」扩展为「path + name + query +
-  `params`」，同一页面传递不同 `params` 时不再抛 `NAVIGATION_DUPLICATED`，而是正常打开新页面
-  - 同时修复**启用 `ChannelPlugin`（`useUniEventChannel`）时重复导航检测完全失效**的问题：`to.query` 在 resolve
-    阶段仍带有本次新生成的 `__nav_id`，而 `from.query` 已在同步时移除，导致同一位置永远判定为不同。比较时统一剔除 `__` 开头的内部字段
+- **重复导航检测纳入 `params` 并忽略内部字段** - `push` 的重复判定由「path + name + query」扩展为「path + name + query + `params`」，同一页面传递不同 `params` 时不再抛 `NAVIGATION_DUPLICATED`，而是正常打开新页面
+  - 同时修复**启用 `ChannelPlugin`（`useUniEventChannel`）时重复导航检测完全失效**的问题：`to.query` 在 resolve 阶段仍带有本次新生成的 `__nav_id`，而 `from.query`
+    已在同步时移除，导致同一位置永远判定为不同。比较时统一剔除 `__` 开头的内部字段
   - `params` 中 `__` 开头的内部字段（如 `__navId`）由路由在导航成功后写入，同样不参与比较
   - 比较时对对象键排序后序列化，键顺序不同不影响结果；参数无法序列化（如循环引用）时视为不同
   - 导航被中止 / 失败 / 判定重复时，新增的 `onNavigationAbort` 钩子会清除本次刚写入的 `params`，避免参数残留在内存与 storage 中
