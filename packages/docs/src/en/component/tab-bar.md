@@ -163,16 +163,18 @@ Default slot for `TabBarItem` children.
 | --- | --- | --- |
 | `--mx-tabbar-height` | `50px` | Bar height |
 | `--mx-tabbar-background` | `#ffffff` | Background color (auto-set by `bgColor` prop) |
-| `--mx-tabbar-border-color` | `#e5e5e5` | Top border color |
 
 Override example:
 
 ```css
 :root {
   --mx-tabbar-height: 60px;
-  --mx-tabbar-border-color: #f0f0f0;
 }
 ```
+
+::: warning Border color cannot be overridden via CSS variable
+When `border` is `true`, the component writes the border color as an inline `border-top-color`; inline styles take precedence over class styles, so `--mx-tabbar-border-color` has no effect. Control the border color with the `borderStyle` prop (`black` / `white`).
+:::
 
 ## Examples
 

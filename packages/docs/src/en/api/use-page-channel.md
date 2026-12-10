@@ -3,7 +3,19 @@
 Gets the bidirectional communication channel between the current page and the navigation initiator. Must be called inside a Vue component's `setup()` function.
 
 ::: tip Prerequisite
-Requires enabling the built-in communication manager via `createRouter({ useUniEventChannel: true })`. In default mode (`useUniEventChannel: false`), it always returns a no-op channel—calling `on` / `emit` has no effect.
+Requires registering `ChannelPlugin` and setting `createRouter({ useUniEventChannel: true })`:
+
+```ts
+import { createRouter, ChannelPlugin } from '@meng-xi/uni-router'
+
+const router = createRouter({
+  routes: [...],
+  plugins: [ChannelPlugin],
+  useUniEventChannel: true
+})
+```
+
+Both `navId` and the channel are created inside `ChannelPlugin.install()`; enabling the option without registering the plugin always returns a no-op channel. In default mode (`useUniEventChannel: false`), it also always returns a no-op channel—calling `on` / `emit` has no effect.
 :::
 
 ## Type
@@ -23,8 +35,8 @@ Returns an [`EventChannel`](https://uniapp.dcloud.net.cn/api/router.html#navigat
 | `off(event, callback?)` | Remove event listener(s) |
 | `emit(event, ...args)` | Send an event to the navigation initiator |
 
-- Returns a shared `UniEventChannel` instance when `__nav_id` is present
-- Returns a `noopChannel` when `__nav_id` is absent (no-op, avoids null checks)
+- Returns a shared `UniEventChannel` instance when a navId is resolved from `route.params.__navId`
+- Returns a `noopChannel` when no navId is present (no-op, avoids null checks)
 - Automatically destroys the channel and cleans up all listeners on page unmount
 
 ## How It Works
@@ -152,8 +164,8 @@ Even if `emit` happens before `once` is registered (initiator emits first, targe
 | Timing issues | Events lost when emit precedes on | Sticky cache, no loss |
 | Usage | `getCurrentPages()[last].getOpenerEventChannel()` | Direct call, auto-bound |
 | Lifecycle cleanup | Manual | Auto-destroyed on page unmount |
-| H5 refresh | Channel lost | `__nav_id` persisted, can rebuild |
-| Prerequisite | None | Requires `useUniEventChannel: true` |
+| H5 refresh | Channel lost | The initiator's instance is gone; the rebuilt channel is a new one and can no longer communicate with the initiating page (`__nav_id` only remains in the URL; the channel registry lives in memory) |
+| Prerequisite | None | Requires `ChannelPlugin` and `useUniEventChannel: true` |
 
 ## Next Steps
 

@@ -6,8 +6,8 @@
 
 ### currentRoute
 
-- **类型**: `Readonly<RouteLocation>`
-- **说明**: 当前路由位置（只读）。反映路由器当前所处的路由状态
+- **类型**: `readonly currentRoute: RouteLocation`
+- **说明**: 当前路由位置（属性只读，内部对象本身为冻结对象）。反映路由器当前所处的路由状态
 
 ```ts
 router.currentRoute.path       // '/pages/about/about'
@@ -64,7 +64,7 @@ eventChannel.emit('init', { message: '初始化数据' })
 ```
 
 ::: info NavigationResult 向后兼容
-`NavigationResult` 继承自 `RouteLocation`，原有代码 `const route = await router.push(...)` 无需修改。`eventChannel` 在 `push` 模式下默认可用；`replace` / `relaunch` 也返回 `NavigationResult`，但 `eventChannel` 默认为 `undefined`，需启用 `useUniEventChannel: true` 后才可用内置通道通信。
+`NavigationResult` 继承自 `RouteLocation`，原有代码 `const route = await router.push(...)` 无需修改。`eventChannel` 在 `push` 模式下默认可用（push 到 TabBar 页面时因走 `switchTab` 为 `undefined`）；`replace` / `relaunch` 也返回 `NavigationResult`，但 `eventChannel` 默认为 `undefined`，需启用 `useUniEventChannel: true` 后才可用内置通道通信。
 :::
 
 ::: warning TabBar 页面限制
@@ -141,15 +141,15 @@ await router.relaunch({ path: 'pages/login/login', query: { redirect: '/about' }
 
 ### back()
 
-返回上一页或多级页面，是唯一执行完整守卫链的"后退"操作。
+返回上一页或多级页面，是 `router` API 中唯一的后退方法。
 
 ```ts
-back(delta?: number, options?: { animation: NavigationAnimation }): Promise<RouteLocation>
+back(delta?: number, options?: Record<string, any>): Promise<RouteLocation>
 ```
 
 - **delta**: 返回的页面数，默认为 `1`；必须为正整数，非法值抛出 `NavigationFailure`（`NAVIGATION_CANCELLED`）
-- **options**: 额外选项
-  - `options.animation`: 导航动画，覆盖 `meta.animation`。App 端为原生窗口动画，H5 端返回时通过 CSS 过渡实现；未指定时使用目标页面的 `meta.animation`
+- **options**: 额外选项（类型为 `Record<string, any>`）
+  - `options.animation`: 导航动画，覆盖 `meta.animation`，需注册 `AnimationPlugin`。App 端为原生窗口动画，H5 端返回时通过 CSS 过渡实现；未指定时使用目标页面的 `meta.animation`
 - 执行 `beforeEach` → `beforeResolve` 守卫链，守卫可中止或重定向返回操作
 - 页面栈不足时抛出 `NavigationFailure`（`NAVIGATION_CANCELLED`）
 - 守卫中止时抛出 `NavigationFailure`
@@ -167,7 +167,7 @@ await router.back(1, { animation: { type: 'slide-out-right', duration: 500 } })
 ```
 
 ::: tip 返回守卫
-`back()` 会执行完整返回守卫链：`onBeforeBack` → `beforeEach` → `beforeResolve`。App 物理返回键 / 导航栏返回、H5 浏览器后退也已通过全局 mixin 的 `onBackPress` / `popstate` 接入同一守卫链，可用 [`onBeforeBack()`](#onbeforeback) 统一拦截。小程序原生返回无法拦截。
+`back()` 会执行完整返回守卫链：`onBeforeBack` → `beforeEach` → `beforeResolve`。App 物理返回键 / 导航栏返回通过全局 mixin 的 `onBackPress` 接入，H5 浏览器后退通过 `install()` 注册的 `window` `popstate` 监听接入，二者走同一守卫链，可用 [`onBeforeBack()`](#onbeforeback) 统一拦截。小程序原生返回无法拦截。
 :::
 
 ## 守卫注册方法
@@ -245,10 +245,11 @@ router.afterEach((to, from, failure) => {
 })
 ```
 
-::: warning afterEach 不触发的场景
-`afterEach` 仅在**完整导航**（经过前置守卫）完成后触发。以下场景**不触发** `afterEach`：
+::: warning afterEach 的触发范围
+`afterEach` 在**导航结束**时触发：成功时第三参为 `undefined`，被守卫中止 / 取消 / API 调用失败时第三参为 `NavigationFailure`（可据此上报）。以下场景**不触发** `afterEach`：
 
-1. `syncRoute()` / `syncCurrentRoute()` 的状态同步
+1. `syncRoute()` 的状态同步（内部 `syncCurrentRoute`）
+2. 重复导航（`NAVIGATION_DUPLICATED`，此时会走 `onError`）
 
 物理返回键、浏览器后退经返回守卫链执行，守卫放行后 `afterEach` 正常触发。如需监听所有路由变化（包括状态同步），使用 [`onRouteChange()`](#onroutechange)。
 :::
@@ -332,6 +333,9 @@ if (router.hasRoute('admin')) {
 resolve(location: RouteLocationRaw): RouteLocation
 ```
 
+- 严格模式（`strict: true`，默认）下按 `name` 解析且找不到对应路由时抛出 `RouterError`（`ROUTE_NOT_FOUND`）
+- 按 `path` 解析不会抛错：未注册的路径会返回 `meta` 为空的 `RouteLocation`
+
 ```ts
 // 解析命名路由
 const location = router.resolve({ name: 'about', query: { id: '1' } })
@@ -346,7 +350,7 @@ console.log(loc.query) // { id: '1', tab: 'info' }
 
 ::: tip 用途
 - 生成导航 URL（用于 `<navigator>` 组件或分享链接）
-- 在不导航的情况下检查路由是否存在
+- 检查命名路由是否存在（`resolve({ name })` 会抛 `ROUTE_NOT_FOUND`，或直接用 [`hasRoute()`](#hasroute)）
 - 获取路由的 meta 信息
 :::
 
@@ -389,15 +393,9 @@ onRouteChange(listener: (to: RouteLocation, from: RouteLocation) => void): () =>
 ```ts
 const remove = router.onRouteChange((to, from) => {
   console.log('路由变化:', from.path, '→', to.path)
-
-  // 可通过 to._synced 区分完整导航和状态同步
-  if (to._synced) {
-    console.log('状态同步（非完整导航，可能是物理返回）')
-    handleBackNavigation(to, from)
-  } else {
-    console.log('完整导航')
-    trackPageView(to.path)
-  }
+  // 内部字段 to._synced 可区分「导航流程」与「状态同步」，但标注为 @internal，不建议业务代码依赖；
+  // 且 router.back() 完成后也是状态同步（_synced 为 true），无法用它区分主动/被动返回
+  trackPageView(to.path)
 })
 
 // 需要时移除
@@ -410,7 +408,7 @@ remove()
 | 完整导航（`push` / `replace` 等） | ✅ 触发 | ✅ 触发 |
 | `syncRoute()` 状态同步 | ❌ 不触发 | ✅ 触发 |
 | 物理返回键后 `onShow` 中 `syncRoute()` | ❌ 不触发 | ✅ 触发 |
-| 参与导航控制（可中止） | ✅ | ❌ |
+| 属于导航流程、可读取失败信息 | ✅（第三参为 `NavigationFailure`） | ❌ |
 
 如需监听**所有**路由变化（包括物理返回），使用 `onRouteChange`。
 :::
@@ -424,27 +422,30 @@ onError(handler: RouterOnError): () => void
 ```
 
 ```ts
+import { isNavigationFailure, RouterErrorCode } from '@meng-xi/uni-router'
+
 router.onError((error, to, from) => {
-  console.error(error.code, error.message)
+  console.error(error.code, error.message, to.fullPath, from.fullPath)
 
   // 根据错误码处理
   switch (error.code) {
-    case 'NAVIGATION_ABORTED':
+    case RouterErrorCode.NAVIGATION_ABORTED:
       // 守卫中止，通常无需处理
       break
-    case 'NAVIGATION_DUPLICATED':
+    case RouterErrorCode.NAVIGATION_DUPLICATED:
       // 重复导航，忽略
       break
-    case 'NAVIGATION_API_ERROR':
+    case RouterErrorCode.NAVIGATION_API_ERROR:
       uni.showToast({ title: '导航失败', icon: 'none' })
-      console.error('原始错误:', error.cause)
+      // 声明类型为 RouterError，运行时的导航失败均为 NavigationFailure，需收窄后访问 cause
+      if (isNavigationFailure(error)) console.error('原始错误:', error.cause)
       break
   }
 })
 ```
 
 ::: tip 全局错误处理
-`onError` 捕获所有导航过程中的错误，包括守卫异常、API 调用失败等。建议在生产环境注册全局错误处理，用于日志上报。
+`onError` 接收路由器导航流程中的失败：守卫中止 / 取消、重复导航、uni API 调用失败等，参数实际为 `NavigationFailure`（声明类型是基类 `RouterError`）。导航入口的校验错误（`ROUTE_NOT_FOUND`、`PLUGIN_REQUIRED`）会在 `router.push()` 等返回的 Promise 上直接 reject，不经过 `onError`，需要 `try/catch` 处理。建议在生产环境注册全局错误处理，用于日志上报。
 :::
 
 ### syncRoute()

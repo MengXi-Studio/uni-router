@@ -14,12 +14,14 @@ interface RouteMeta {
 }
 ```
 
-## 内置属性
+## 内置字段
+
+以下字段由 `RouteMeta` 类型内置声明，避免用户自行扩展类型；其中只有 `isTab` 与 `animation` 会被路由器在运行时读取，`title` / `requireAuth` 只是约定字段，需要你在钩子中自行使用。
 
 ### title
 
 - **类型**: `string | undefined`
-- **说明**: 页面标题，可在 `afterEach` 钩子中用于设置导航栏标题
+- **说明**: 页面标题。路由器不会自动读取或设置，`@meng-xi/vite-plugin` 生成 `pages.json` 时会用它作为 `navigationBarTitleText`，运行时可在 `afterEach` 中自行设置
 
 ```ts
 const routes = [
@@ -39,8 +41,12 @@ router.afterEach((to) => {
 
 - **类型**: `boolean | undefined`
 - **说明**: 是否为 TabBar 页面。路由器根据此字段自动选择导航 API
-  - `true` → `uni.switchTab`
-  - `false` / 未设置 → `uni.navigateTo` / `uni.redirectTo`
+  - `true` → `uni.switchTab`（`push` / `replace` / `relaunch` 均如此）
+  - `false` / 未设置 → `push` 用 `uni.navigateTo`、`replace` 用 `uni.redirectTo`、`relaunch` 用 `uni.reLaunch`
+
+::: tip switchTab 的能力限制
+`uni.switchTab` 不支持 query、`events` 与动画，路由到 TabBar 页面时这三项会被忽略（开发环境打印警告）。`params` 不会随 URL 传递，详见[导航参数](../guide/navigation)。
+:::
 
 ::: warning 必须与 pages.json 一致
 `meta.isTab` 必须与 `pages.json` 的 `tabBar.list` 声明一致。如果声明了 `isTab: true` 但不在 `tabBar.list` 中，`uni.switchTab` 会失败；反之亦然。
@@ -58,7 +64,7 @@ const routes = [
 ### requireAuth
 
 - **类型**: `boolean | undefined`
-- **说明**: 是否需要登录认证，常与 `beforeEach` 守卫配合使用
+- **说明**: 是否需要登录认证。**路由器不会自动读取该字段**，它只是 `RouteMeta` 内置的类型约定，需要在 `beforeEach` 中自行判断并重定向
 
 ```ts
 const routes = [
@@ -82,7 +88,7 @@ router.beforeEach((to, from) => {
 ### animation
 
 - **类型**: `NavigationAnimation | undefined`
-- **说明**: 默认导航动画，可被 `push` / `replace` / `back` 调用时传入的 `animation` 参数覆盖。App 端为原生窗口动画，H5 端由本库通过 CSS 过渡实现（仅 `push` / `back` 生效），小程序自动忽略
+- **说明**: 默认导航动画（需注册 `AnimationPlugin`）。可被 `push` / `back` 调用时传入的 `animation` 参数覆盖；`replace` / `relaunch` 与 TabBar 的 `switchTab` 不支持动画，传入会被忽略并打印警告。App 端为原生窗口动画，H5 端由本库通过 CSS 过渡实现，小程序自动忽略
 
 ```ts
 interface NavigationAnimation {
@@ -114,15 +120,21 @@ await router.push({ name: 'about' }) // fade-in, 300ms
 await router.push({ name: 'about', animation: { type: 'slide-in-right' } }) // slide-in-right, 300ms
 ```
 
-::: warning 平台限制
-动画在 **App 端**为原生窗口动画（所有导航方式生效），**H5 端**通过 CSS 过渡实现（仅 `push` / `back` 生效，`replace` / `relaunch` 无动画），**小程序端**由宿主控制、无法自定义。
+::: warning 平台限制与插件依赖
+动画在 **App 端**为原生窗口动画，**H5 端**通过 CSS 过渡实现，**小程序端**由宿主控制、无法自定义。三端均只在 `push` / `back` 生效：`replace`（`uni.redirectTo`）、`relaunch`（`uni.reLaunch`）与 TabBar 的 `switchTab` 会忽略 `animation` 并打印警告。
 
-`UniAnimationType` 可选值（显示动画 `navigateTo` 与关闭动画 `navigateBack`）：
-- 显示动画：`'slide-in-right'` / `'slide-in-left'` / `'slide-in-top'` / `'slide-in-bottom'` / `'pop-in'` / `'fade-in'` / `'zoom-out'` / `'zoom-fade-out'`
-- 关闭动画：`'slide-out-right'` / `'slide-out-left'` / `'slide-out-top'` / `'slide-out-bottom'` / `'pop-out'` / `'fade-out'` / `'zoom-in'` / `'zoom-fade-in'`
+需要注册 `AnimationPlugin`：未注册时 `meta.animation` 会被静默忽略，而调用时传入的 `animation` 会抛 `PLUGIN_REQUIRED`。
+
+`UniAnimationType` 可选值（App 端 uni 原生命名）：
+- 显示动画（`push`）：`'slide-in-right'` / `'slide-in-left'` / `'slide-in-top'` / `'slide-in-bottom'` / `'pop-in'` / `'fade-in'` / `'zoom-out'` / `'zoom-fade-out'`
+- 关闭动画（`back`）：`'slide-out-right'` / `'slide-out-left'` / `'slide-out-top'` / `'slide-out-bottom'` / `'pop-out'` / `'fade-out'` / `'zoom-in'` / `'zoom-fade-in'`
 - 通用：`'none'`（无动画）/ `'auto'`（自动选择）
 
-> 动画类型本身没有"默认值"，仅 `duration` 默认 `300ms`；如未指定 `type`，`push` / `back` 使用 uni 的默认过渡。
+::: tip H5 的 zoom 命名与 App 相反
+H5 的 CSS 关键帧按动画方向命名：进入使用 `'zoom-in'` / `'zoom-fade-in'`，退出使用 `'zoom-out'` / `'zoom-fade-out'`。因此在 H5 上传入 `'zoom-out'` 作为 `push` 动画不会生效。其余方向键帧两端一致。
+:::
+
+> `type` 为必填（`NavigationAnimation.type`），只有 `duration` 有默认值 `300ms`。未指定 `type` 的配置无法通过类型检查。
 :::
 
 ## 自定义扩展

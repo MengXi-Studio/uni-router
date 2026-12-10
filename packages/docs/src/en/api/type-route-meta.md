@@ -14,12 +14,14 @@ interface RouteMeta {
 }
 ```
 
-## Built-in Properties
+## Built-in Fields
+
+The following fields are declared by the `RouteMeta` type so you don't need to extend the interface yourself. Only `isTab` and `animation` are read by the router at runtime; `title` and `requireAuth` are conventions you handle in hooks.
 
 ### title
 
 - **Type**: `string | undefined`
-- **Description**: Page title, can be used in `afterEach` hooks to set the navigation bar title
+- **Description**: Page title. The router never reads or sets it. `@meng-xi/vite-plugin` uses it as `navigationBarTitleText` when generating `pages.json`; at runtime you can set it yourself in `afterEach`
 
 ```ts
 const routes = [
@@ -39,8 +41,12 @@ router.afterEach((to) => {
 
 - **Type**: `boolean | undefined`
 - **Description**: Whether the page is a TabBar page. The router automatically selects the navigation API based on this field
-  - `true` → `uni.switchTab`
-  - `false` / not set → `uni.navigateTo` / `uni.redirectTo`
+  - `true` → `uni.switchTab` (for `push` / `replace` / `relaunch` alike)
+  - `false` / not set → `uni.navigateTo` for `push`, `uni.redirectTo` for `replace`, `uni.reLaunch` for `relaunch`
+
+::: tip switchTab limitations
+`uni.switchTab` does not support query, `events` or animations, so all three are ignored when navigating to a TabBar page (a warning is printed in development). `params` is not carried in the URL either — see [Navigation](../guide/navigation).
+:::
 
 ::: warning Must match pages.json
 `meta.isTab` must be consistent with the `tabBar.list` declaration in `pages.json`. If `isTab: true` is declared but the page is not in `tabBar.list`, `uni.switchTab` will fail; and vice versa.
@@ -58,7 +64,7 @@ const routes = [
 ### requireAuth
 
 - **Type**: `boolean | undefined`
-- **Description**: Whether login authentication is required, commonly used with `beforeEach` guards
+- **Description**: Whether login authentication is required. **The router does not read this field** — it is only a built-in type convention, and you must check it yourself in `beforeEach` and redirect accordingly
 
 ```ts
 const routes = [
@@ -82,7 +88,7 @@ router.beforeEach((to, from) => {
 ### animation
 
 - **Type**: `NavigationAnimation | undefined`
-- **Description**: Default navigation animation, can be overridden by the `animation` parameter passed to `push` / `replace` / `back`. Native window animation on App, CSS transition implemented by this library on H5 (only `push` / `back`), ignored automatically on mini-programs
+- **Description**: Default navigation animation (requires `AnimationPlugin`). Can be overridden by the `animation` parameter passed to `push` / `back`; `replace` / `relaunch` and TabBar `switchTab` do not support animation — the parameter is ignored with a warning. Native window animation on App, CSS transition implemented by this library on H5, ignored on mini-programs
 
 ```ts
 interface NavigationAnimation {
@@ -114,15 +120,21 @@ await router.push({ name: 'about' }) // fade-in, 300ms
 await router.push({ name: 'about', animation: { type: 'slide-in-right' } }) // slide-in-right, 300ms
 ```
 
-::: warning Platform limitations
-Animation is **native window animation on App** (all navigation methods), **CSS transition on H5** (only `push` / `back`; no animation for `replace` / `relaunch`), and **system-controlled on mini-programs** (cannot be customized).
+::: warning Platform limits and plugin dependency
+Animation is **native window animation on App**, **CSS transition on H5**, and **system-controlled on mini-programs** (cannot be customized). On all platforms it only applies to `push` / `back`: `replace` (`uni.redirectTo`), `relaunch` (`uni.reLaunch`) and TabBar `switchTab` ignore `animation` and print a warning.
 
-`UniAnimationType` values (show animations for `navigateTo` and close animations for `navigateBack`):
-- Show animations: `'slide-in-right'` / `'slide-in-left'` / `'slide-in-top'` / `'slide-in-bottom'` / `'pop-in'` / `'fade-in'` / `'zoom-out'` / `'zoom-fade-out'`
-- Close animations: `'slide-out-right'` / `'slide-out-left'` / `'slide-out-top'` / `'slide-out-bottom'` / `'pop-out'` / `'fade-out'` / `'zoom-in'` / `'zoom-fade-in'`
+`AnimationPlugin` must be registered: without it `meta.animation` is silently ignored, while an inline `animation` throws `PLUGIN_REQUIRED`.
+
+`UniAnimationType` values (uni's native names on App):
+- Show animations (`push`): `'slide-in-right'` / `'slide-in-left'` / `'slide-in-top'` / `'slide-in-bottom'` / `'pop-in'` / `'fade-in'` / `'zoom-out'` / `'zoom-fade-out'`
+- Close animations (`back`): `'slide-out-right'` / `'slide-out-left'` / `'slide-out-top'` / `'slide-out-bottom'` / `'pop-out'` / `'fade-out'` / `'zoom-in'` / `'zoom-fade-in'`
 - Generic: `'none'` (no animation) / `'auto'` (auto select)
 
-> There is no "default" animation type — only `duration` defaults to `300ms`. If `type` is not specified, `push` / `back` use uni's default transition.
+::: tip H5 zoom names are inverted
+H5 keyframes are named after the animation direction: entering uses `'zoom-in'` / `'zoom-fade-in'`, leaving uses `'zoom-out'` / `'zoom-fade-out'`. Passing `'zoom-out'` as a `push` animation on H5 has no effect. Other directional keyframes are the same on both platforms.
+:::
+
+> `type` is required (`NavigationAnimation.type`); only `duration` has a default of `300ms`. A configuration without `type` fails type checking.
 :::
 
 ## Custom Extensions

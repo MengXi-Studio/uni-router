@@ -2,7 +2,11 @@
 
 本项目的变更记录遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [语义化版本](https://semver.org/lang/zh-CN/)。
 
-## [2.7.3] - 2026-12-09
+## [2.7.3] - 2026-12-10
+
+### 新增
+
+- **`$Router` / `$Route` 全局属性** - `app.use(router)` 时始终注册这两个 uni-router 专属别名，解决 H5 平台内置 vue-router 占用 `$router` / `$route` 后 Options API 无法访问路由器的问题；小写别名仅在未被占用时兼容注册，原有代码保持可用
 
 ### 修复
 
@@ -31,12 +35,11 @@
   - 比较时对对象键排序后序列化，键顺序不同不影响结果；参数无法序列化（如循环引用）时视为不同
   - 导航被中止 / 失败 / 判定重复时，新增的 `onNavigationAbort` 钩子会清除本次刚写入的 `params`，避免参数残留在内存与 storage 中
   - 涉及文件：`router/location.ts`、`plugins/params/index.ts`
+- **安全读取 App 的 `plus` 全局对象** - 内部统一改用 `getPlus()`（通过 `globalThis.plus` 读取），非 App 平台返回 `undefined`，避免 H5 / 小程序编译或 IDE 报「plus 未定义」；新增内部 `PlusGlobal` 类型
 
-### 文档
+### 重构
 
-- `router.back()` 的 `delta` 说明补充「必须为正整数，非法值抛 `NavigationFailure`（`NAVIGATION_CANCELLED`）」（中文 / 英文 API 文档）
-- 更正 `back()` 的返回守卫说明：App 物理返回键 / 导航栏返回与 H5 浏览器后退由 `onBeforeBack` 接入，小程序原生返回无法拦截
-- 重复导航定义同步为「path + name + query + `params`」，并说明 `__` 开头的内部字段（`__nav_id` / `__navId` 等）不参与比较（`api/router-instance`、`api/type-router-error`、`guide/navigation`、`guide/navigation-flow`、`guide/faq`）
+- 抽取重复逻辑并简化条件判断，覆盖 matcher、navigation、guard、plugins、state 等模块；统一 `RouteLocation` 构造与 uni 动画参数拼装等重复逻辑，不改变公开 API 与运行时行为
 
 ## [2.7.2] - 2026-11-21
 

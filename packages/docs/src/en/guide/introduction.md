@@ -132,15 +132,22 @@ User presses physical back
 When a user directly enters a page via H5 URL / mini-program scene value / App deeplink, the page is loaded directly by the uni-app framework **without going through the router's navigation**, meaning guards (`beforeEach` etc.) are not executed. The `guardRoute()` method retroactively executes the guard chain for the current page and decides whether to redirect based on guard results:
 
 ```ts
-router.isReady().then(() => {
-  router.guardRoute(undefined, {
-    onAbort: () => router.relaunch({ name: 'home' })
+// App.vue
+import { onLaunch } from '@dcloudio/uni-app'
+import router from './router'
+
+onLaunch((options) => {
+  router.isReady().then(() => {
+    const launchPath = options?.path ? `/${options.path}` : undefined
+    router.guardRoute(launchPath, { onAbort: () => router.relaunch({ name: 'home' }) })
   })
 })
 ```
 
+When `onLaunch` fires, the page stack is empty and `currentRoute` is still `START_LOCATION` (path `/`), so passing `undefined` checks `/` instead of the real entry page. Take the real entry path from `options.path` instead.
+
 ::: tip Back Interception & State Sync
-App physical back and H5 browser back can be intercepted by the `onBeforeBack` back guard (for iOS swipe, pair with `app.setSideSlipGesture('none')`); mini-program native back cannot be intercepted. `syncRoute()` is automatically handled via global mixin. `guardRoute()` must be called manually, typically in the `router.isReady()` callback. See [Platform Compatibility](./compatibility).
+App physical back and H5 browser back can be intercepted by the `onBeforeBack` back guard (for iOS swipe, configure `app.setSideSlipGesture` to return `'none'`); mini-program native back cannot be intercepted. `syncRoute()` is automatically handled via global mixin. `guardRoute()` must be called manually, typically in the `router.isReady()` callback. See [Platform Compatibility](./compatibility).
 :::
 
 ## Design Philosophy

@@ -2,7 +2,11 @@
 
 All notable changes to this project are documented here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [2.7.3] - 2026-12-09
+## [2.7.3] - 2026-12-10
+
+### Added
+
+- **`$Router` / `$Route` global properties** - `app.use(router)` now always registers these uni-router-specific aliases, fixing Options API access on H5 where the built-in vue-router occupies `$router` / `$route`. The lowercase aliases are still registered when unoccupied, so existing code keeps working
 
 ### Fixed
 
@@ -31,12 +35,11 @@ All notable changes to this project are documented here. The format is based on 
   - Objects are serialized with sorted keys, so key order does not affect the result; params that cannot be serialized (e.g. circular references) are treated as different
   - A new `onNavigationAbort` hook clears the params written for a navigation that was aborted, failed or rejected as a duplicate, so parameters do not linger in memory or storage
   - Affected files: `router/location.ts`, `plugins/params/index.ts`
+- **Safe access to the App `plus` global** - Internal code now uses `getPlus()` (reading `globalThis.plus`) and returns `undefined` on non-App platforms, avoiding "plus is not defined" errors during H5 / mini-program builds and in IDEs; added the internal `PlusGlobal` type
 
-### Docs
+### Refactored
 
-- Documented that `router.back()`'s `delta` "must be a positive integer; invalid values throw `NavigationFailure` (`NAVIGATION_CANCELLED`)" (Chinese / English API docs)
-- Corrected the back-guard notes on `back()`: App hardware back key / navigation-bar back and H5 browser back are wired through `onBeforeBack`, while native back in mini programs cannot be intercepted
-- Updated the duplicate-navigation definition to "path + name + query + `params`" and noted that internal `__` fields (`__nav_id` / `__navId`, etc.) are ignored (`api/router-instance`, `api/type-router-error`, `guide/navigation`, `guide/navigation-flow`, `guide/faq`)
+- Extracted duplicate logic and simplified conditionals across matcher, navigation, guard, plugins and state; unified `RouteLocation` construction and uni animation option assembly. No public API or runtime behavior changes
 
 ## [2.7.2] - 2026-11-21
 

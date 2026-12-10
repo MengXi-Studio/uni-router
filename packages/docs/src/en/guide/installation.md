@@ -70,7 +70,7 @@ Install with one click via the plugin market:
 ```json
 {
   "peerDependencies": {
-    "vue": "^3.0.0"
+    "vue": ">=3.0.0"
   },
   "peerDependenciesMeta": {
     "vue": {
@@ -93,7 +93,7 @@ pnpm add vue@^3.0.0
 ```
 
 ::: tip Why vue is an optional dependency
-The core routing logic doesn't depend on the Vue runtime. Vue's `inject` feature is only needed when using the `useRouter()` / `useRoute()` / `usePageChannel()` composables. This design allows the core library to be used in non-Vue environments (like pure JavaScript projects).
+`vue` is a runtime dependency (an optional peer): the package output imports `inject` / `ref` and other APIs from `vue` at the top level, so `vue` must be resolvable whenever the package entry is imported. Declaring it optional only avoids forcing an install (uni-app projects already ship Vue 3). Non-Vue projects must provide `vue` themselves, or use the library without importing the package entry.
 :::
 
 ## TypeScript Support
@@ -244,6 +244,8 @@ For HBuilderX-created uni-app projects (non-CLI) installation methods:
 2. Or import via the plugin market
 3. Import via relative path or `@/` alias in code
 
+The plugin market (or `packages/uni-app/uni_modules/mxuni-router-v2` in the repository) provides the plugin in `uni_modules` form: place it in your project's `uni_modules` directory and import the core from `@/uni_modules/mxuni-router-v2/js_sdk/index.js`. Components such as `RouterLink` are auto-registered by the plugin's built-in easycom rules, no manual import needed (component paths live under `uni_modules/mxuni-router-v2/components/...`).
+
 ### 5. Monorepo Installation
 
 In a monorepo, it's recommended to install at the subproject level:
@@ -275,11 +277,9 @@ Follows semantic versioning (SemVer):
 ```bash
 # Check installed version
 pnpm list @meng-xi/uni-router
-
-# Or in code
-import { version } from '@meng-xi/uni-router'
-console.log(version)
 ```
+
+The package does not export a `version` constant; you can also read the `version` field in `node_modules/@meng-xi/uni-router/package.json`.
 
 ## Next Steps
 

@@ -1,6 +1,6 @@
 # Error Handling
 
-Uni Router provides a unified error handling mechanism. All navigation errors are wrapped in the `NavigationFailure` class with structured error codes.
+Uni Router provides a unified error handling mechanism. Failures from the navigation flow are wrapped in the `NavigationFailure` class with structured error codes; entry validation errors (`ROUTE_NOT_FOUND` / `PLUGIN_REQUIRED` / `SETUP_ERROR`) are plain `RouterError` instances and only reject the navigation Promise.
 
 ## Error Types
 
@@ -44,19 +44,21 @@ interface UniApiCause {
 
 | Error Code              | Description                 | Trigger                                           |
 | ----------------------- | --------------------------- | ------------------------------------------------- |
-| `NAVIGATION_ABORTED`    | Navigation aborted by guard | Guard `return false`                         |
-| `NAVIGATION_CANCELLED`  | Navigation cancelled        | Guard exception, redirect limit exceeded, or insufficient page stack (`back()`) |
+| `NAVIGATION_ABORTED`    | Navigation aborted by guard | Guard `return false`, `onBeforeBack` returning `false` |
+| `NAVIGATION_CANCELLED`  | Navigation cancelled        | Guard timeout/exception, redirect limit exceeded, insufficient page stack, invalid `back(delta)` |
 | `NAVIGATION_DUPLICATED` | Duplicate navigation        | `push()` to a page already at                     |
 | `ROUTE_NOT_FOUND`       | Route not found             | Using undefined named route in strict mode        |
 | `NAVIGATION_API_ERROR`  | uni API call failed         | `uni.navigateTo` etc. call failed                 |
-| `PLUGIN_REQUIRED`       | Plugin feature not registered | Using `params`/`events`/`animation` etc. plugin-dependent features without registering the corresponding plugin |
-| `SETUP_ERROR`           | Setup error                 | `useRouter()` called outside setup                |
+| `PLUGIN_REQUIRED`       | Plugin feature not registered | Using `params`/`events`/`animation` without registering the corresponding plugin (a lone `persistent` does not throw) |
+| `SETUP_ERROR`           | Setup error                 | `useRouter()` called outside setup, or `app.use(router)` never called |
 
 ## router.onError()
 
-Register a global error handler callback. All navigation errors trigger it:
+Register a global handler; it receives failures from the navigation flow (`NavigationFailure`) only:
 
 ```ts
+import { isNavigationFailure } from '@meng-xi/uni-router'
+
 const removeHandler = router.onError((error, to, from) => {
 	switch (error.code) {
 		case 'NAVIGATION_ABORTED':
@@ -66,10 +68,8 @@ const removeHandler = router.onError((error, to, from) => {
 			console.log('Duplicate navigation, ignoring')
 			break
 		case 'NAVIGATION_API_ERROR':
-			console.error('uni API call failed', error.cause)
-			break
-		case 'PLUGIN_REQUIRED':
-			console.error('Used plugin feature without registering plugin:', error.message)
+			// The declared type is RouterError; narrow before reading cause
+			if (isNavigationFailure(error)) console.error('uni API call failed', error.cause)
 			break
 	}
 })
@@ -77,6 +77,10 @@ const removeHandler = router.onError((error, to, from) => {
 // Remove the handler
 removeHandler()
 ```
+
+::: warning Not delivered to onError
+`ROUTE_NOT_FOUND`, `PLUGIN_REQUIRED` and `SETUP_ERROR` are entry validation errors and never reach `onError`. Handle them in a `try-catch` around `router.push()` etc.
+:::
 
 ::: tip
 Exceptions in `onError` do not affect the execution of other error handlers.

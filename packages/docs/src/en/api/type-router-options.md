@@ -87,23 +87,26 @@ See [Plugin System](../guide/plugins) and [RouterPlugin Type](./type-router-plug
 - **Default**: `false`
 - **Description**: Whether to intercept uni native navigation APIs (`navigateTo` / `redirectTo` / `switchTab` / `reLaunch` / `navigateBack`)
 
-When enabled, direct calls to `uni.navigateTo()` and similar methods will be intercepted and redirected through the router, ensuring route guards (`beforeEach` / `beforeResolve` / `afterEach`) always take effect.
+When enabled, direct calls to `uni.navigateTo()` and similar methods will be intercepted and redirected through the router, so route guards (`beforeEach` / `beforeResolve` / `afterEach`) run (H5 `switchTab` is the exception, see side effects below).
 
 ```ts
+import { InterceptorPlugin } from '@meng-xi/uni-router'
+
 const router = createRouter({
   routes,
+  plugins: [InterceptorPlugin],
   interceptUniApi: true // Intercept native APIs
 })
 ```
 
 ::: warning Side effects after enabling
 1. `success` / `fail` callbacks of direct `uni.navigateTo()` calls will not be triggered (the original call is blocked and re-executed by the router)
-2. H5 TabBar clicks trigger `uni.switchTab`; this is specially handled: the original call is allowed through and route state is synced in `success`
+2. H5 TabBar clicks trigger `uni.switchTab`; this is specially handled: the original call is allowed through and route state is synced in `success`. **This path does not run `beforeEach` / `beforeResolve`, so permission checks for TabBar pages must be done in the page's `onShow` or in `afterEach`**
 3. It is recommended to uniformly use `router.push()` / `router.replace()` / `router.back()` for navigation
 :::
 
 ::: tip When to enable
-- Need to ensure all navigation goes through guards (e.g., permission control)
+- Need external navigation to non-TabBar pages to go through guards (e.g., permission control)
 - Migration phase, gradually replacing native API calls
 - Need guards to take effect when third-party libraries directly call `uni.navigateTo`
 :::
@@ -140,7 +143,7 @@ Set to `0` to disable timeout protection, but this may cause navigation to hang 
 
 - **Type**: `number`
 - **Default**: `0` (never timeout)
-- **Description**: Router ready timeout in milliseconds. When the router fails to initialize within this time, `await router.isReady()` will be rejected, preventing the Promise from hanging permanently on router init exceptions
+- **Description**: Router ready timeout in milliseconds. The timer starts on the **first `router.isReady()` call**; if the router is not ready within this time, the Promise is rejected, preventing it from hanging permanently on init exceptions
 
 ```ts
 const router = createRouter({
@@ -165,9 +168,12 @@ const router = createRouter({
   - A single navigation can override this default via the `persistent` option
 
 ```ts
+import { ParamsPlugin } from '@meng-xi/uni-router'
+
 // Global default persistence
 const router = createRouter({
   routes: [...],
+  plugins: [ParamsPlugin],
   paramsPersistent: true
 })
 
@@ -190,7 +196,7 @@ await router.push({
 Persistence writes to storage; frequent use of large objects increases storage overhead. Recommendations:
 - Only enable for scenarios that need data recovery after H5 refresh
 - Prefer memory mode (`persistent: false`) for large objects
-- Persisted params should be cleaned up promptly (the `router` auto-cleans on page close)
+- Stale persisted params are reclaimed by the cleanup routine during route state sync after the page is left
 :::
 
 Requires `ParamsPlugin` to be registered to take effect. If this option is set but the plugin is not registered, the router will output a warning.
@@ -200,20 +206,23 @@ Requires `ParamsPlugin` to be registered to take effect. If this option is set b
 - **Type**: `boolean`
 - **Default**: `false`
 - **Description**: Whether to use the built-in communication manager instead of `uni.navigateTo`'s native EventChannel. Requires `ChannelPlugin` to be registered to take effect. If this option is set but the plugin is not registered, the router will output a warning.
-  - `false` (default): `push` uses `uni.navigateTo`'s native EventChannel; other navigation methods (`replace` / `relaunch` / `back`) don't support page communication
-  - `true`: All navigation methods (`push` / `replace` / `relaunch`) use the built-in communication manager; the returned `eventChannel` is always available
+  - `false` (default): `push` uses `uni.navigateTo`'s native EventChannel; other navigation methods don't support page communication (also `undefined` when `push` targets a TabBar page)
+  - `true`: `push` / `replace` / `relaunch` return the built-in communication manager; `back()` returns a `RouteLocation` and does not create or return a channel
 
 The built-in communication manager is implemented on top of the `uni.$emit` / `uni.$on` / `uni.$off` global event bus:
 - Each navigation generates a unique `navigationId` to isolate event channels, avoiding global event conflicts
 - The target page obtains the channel via [`usePageChannel()`](./use-page-channel)
 - Sticky event caching: `emit` always caches event arguments; `on` / `once` async-trigger on registration, solving the timing race where the initiator's `emit` happens before the target page's `setup` registers a listener
-- `__nav_id` is passed via URL query and persisted, so the channel can be rebuilt after H5 refresh
+- `__nav_id` is passed in the navigation URL query; after an H5 refresh the query stays in the address bar and the channel can be re-created from it. The channel instance itself lives in an in-memory registry
 - Listeners are auto-cleaned on page unmount to prevent memory leaks
 
 ```ts
+import { ChannelPlugin, ParamsPlugin } from '@meng-xi/uni-router'
+
 const router = createRouter({
   routes,
-  useUniEventChannel: true // All navigation methods support page communication
+  plugins: [ChannelPlugin, ParamsPlugin],
+  useUniEventChannel: true // push / replace / relaunch support page communication
 })
 
 // replace / relaunch now also return eventChannel

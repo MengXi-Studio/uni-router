@@ -166,7 +166,7 @@ remove()
 ```
 
 ::: tip 平台支持
-App 通过 `onBackPress`、H5 通过 `popstate` 事件接入返回守卫；小程序原生返回（胶囊/物理键/滑动）无法拦截。iOS 侧滑需配合 `app.setSideSlipGesture('none')` 禁用手势。详见[守卫 - 返回守卫](../guide/guards#返回守卫-onbeforeback)。
+App 通过 `onBackPress`、H5 通过 `popstate` 事件接入返回守卫；小程序原生返回（胶囊/物理键/滑动）无法拦截。iOS 侧滑需要在 `createRouter({ app: { setSideSlipGesture } })` 中让回调返回 `'none'` 来禁用（它不是 router 方法）。详见[守卫 - 返回守卫](../guide/guards#返回守卫-onbeforeback)。
 :::
 
 ## 执行顺序

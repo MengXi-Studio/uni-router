@@ -142,7 +142,7 @@ interface RouteLocation {
   path: string                    // 页面路径
   name?: string                   // 路由名称
   query: Record<string, string>   // 查询参数
-  params: Record<string, any>     // 页面参数（复杂数据）
+  params: Readonly<Record<string, ParamValue>>  // 页面参数（只读）
   meta: RouteMeta                 // 路由元信息
   fullPath: string                // 完整路径（含 query）
   _synced?: boolean               // 是否为状态同步（物理返回等）
@@ -186,7 +186,7 @@ const list = route.value.params.list as Item[]
 ```
 
 ::: warning params 限制
-`params` 功能需要注册 `ParamsPlugin`。未注册时使用将抛出 `PLUGIN_REQUIRED` 错误。
+`params` 功能需要注册 `ParamsPlugin`。未注册时，向 `push` / `replace` / `relaunch` 传入 `params` 将抛出 `PLUGIN_REQUIRED` 错误；仅读取 `route.params` 不会报错（此时为空对象）。
 
 其余限制：
 - params 默认存于内存，H5 刷新后丢失；设置 `persistent: true`（或全局 `paramsPersistent: true`）后持久化到 storage，刷新不丢失
@@ -286,8 +286,8 @@ channel.once('init', (data) => {
 
 ::: tip 与原生 getOpenerEventChannel 的差异
 - 原生 `getOpenerEventChannel()` 仅 `push` 可用，且 emit 早于 on 时事件丢失
-- `usePageChannel()` 支持所有导航方式（需 `useUniEventChannel: true`），粘性缓存不丢失事件
-- `__nav_id` 持久化到 URL，H5 刷新后仍可重建通道
+- `usePageChannel()` 支持 `push` / `replace` / `relaunch`（需注册 `ChannelPlugin` 且 `useUniEventChannel: true`），粘性缓存不丢失事件
+- `__nav_id` 通过导航 URL query 传递；H5 刷新后导航方实例已销毁，重建的是新通道，无法再与发起页通信
 :::
 
 详见 [`usePageChannel()` API](../api/use-page-channel) 与[页面间通信](./navigation#特殊用法-页面间通信)。
@@ -336,7 +336,7 @@ onBeforeRouteLeave((to, from) => {
 | 未注册守卫 | 不拦截，正常放行 |
 | 异步守卫 | 支持 async/await 和返回 Promise |
 | 组件卸载 | 自动移除守卫，无需手动清理 |
-| 全局守卫 | `onBeforeRouteLeave` 注册的守卫优先级低于 `router.beforeEach` 注册的全局守卫 |
+| 全局守卫 | 与普通 `beforeEach` 守卫一样按注册顺序执行；由于在组件 setup 时注册，通常晚于应用启动时注册的全局守卫 |
 
 ## useLink()
 

@@ -293,16 +293,20 @@ router.push({ path: '/invalid/path' }) // ❌ TypeScript 类型错误
 ```ts
 // 默认注释头（headerTemplate: true）
 generateRouter({ headerTemplate: true })
-// 生成：
+// 生成（每个占位符独立成一行 JSDoc 标签，占位符之间的空格会被丢弃）：
 // /**
-//  * generate-router 2026-06-24 14:30:00 1.0.0
+//  * @plugin generate-router
+//  * @date 2026-06-24 14:30:00
+//  * @version 1.0.0
 //  */
 
 // 自定义日期格式
 generateRouter({ headerTemplate: '{name} {date:YYYY-MM-DD} {version}' })
 // 生成：
 // /**
-//  * generate-router 2026-06-24 1.0.0
+//  * @plugin generate-router
+//  * @date 2026-06-24
+//  * @version 1.0.0
 //  */
 
 // 自定义字段
@@ -312,7 +316,10 @@ generateRouter({
 })
 // 生成：
 // /**
-//  * generate-router MengXi Studio 2026-06-24 14:30:00 1.0.0
+//  * @plugin generate-router
+//  * @author MengXi Studio
+//  * @date 2026-06-24 14:30:00
+//  * @version 1.0.0
 //  */
 ```
 

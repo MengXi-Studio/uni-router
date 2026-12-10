@@ -12,13 +12,14 @@ interface RouteConfig {
   name?: string             // 路由名称（推荐）
   meta?: RouteMeta          // 路由元信息
   beforeEnter?: NavigationGuard | NavigationGuard[]  // 路由独享守卫
-  [key: string]: any        // 自定义扩展属性
 }
 ```
 
+核心类型不包含索引签名，如需扩展字段请使用 `meta`（可配合模块增强）。
+
 ### path
 
-页面路径，必须与 `pages.json` 中的声明**完全一致**（不含前导 `/`）：
+页面路径，需与 `pages.json` 中的声明一致。前导 `/` 可写可不写（`normalizePath` 会自动补齐），`pages/x` 与 `/pages/x` 等价：
 
 ```ts
 // pages.json
@@ -37,20 +38,20 @@ const routes: RouteConfig[] = [
 ```
 
 ::: warning 路径一致性
-`path` 必须与 `pages.json` 完全一致，否则路由匹配失败。常见错误：
+`path` 需与 `pages.json` 中的页面路径一致，否则路由匹配失败。前导 `/` 可写可不写，但末尾 `/` 不会被自动去除。常见错误：
 
 ```ts
-// ❌ 错误：缺少 pages/ 前缀
+// ❌ 错误：缺少 pages/ 前缀（不会自动补全）
 { path: 'about/about' }
-
-// ❌ 错误：多了前导 /
-{ path: '/pages/about/about' }
 
 // ❌ 错误：路径不完整
 { path: 'pages/about' }
 
 // ✅ 正确
 { path: 'pages/about/about' }
+
+// ✅ 同样正确：前导 / 可写可不写
+{ path: '/pages/about/about' }
 ```
 :::
 
@@ -124,7 +125,7 @@ router.push({ name: 'detail' }) // 跳转到 pages/b/b
 ## 创建路由器
 
 ```ts
-import { createRouter } from '@meng-xi/uni-router'
+import { createRouter, InterceptorPlugin } from '@meng-xi/uni-router'
 
 const router = createRouter({
   routes: [
@@ -139,8 +140,9 @@ const router = createRouter({
       meta: { title: '关于', requireAuth: true }
     }
   ],
+  plugins: [InterceptorPlugin], // 注册拦截器插件
   strict: true,           // 严格模式
-  interceptUniApi: true,  // 拦截原生 API
+  interceptUniApi: true,  // 拦截原生 API（需注册 InterceptorPlugin）
   guardTimeout: 15000,    // 守卫超时
   readyTimeout: 5000      // 就绪超时
 })
@@ -152,7 +154,7 @@ const router = createRouter({
 | --- | --- | --- | --- |
 | `routes` | `RouteConfig[]` | - | 路由配置数组（必填） |
 | `strict` | `boolean` | `true` | 严格模式，未匹配的命名路由抛出错误 |
-| `interceptUniApi` | `boolean` | `false` | 拦截 `uni.navigateTo` 等原生 API |
+| `interceptUniApi` | `boolean` | `false` | 拦截 `uni.navigateTo` 等原生 API（需注册 `InterceptorPlugin`，否则只输出警告不生效） |
 | `guardTimeout` | `number` | `10000` | 守卫超时时间（毫秒） |
 | `readyTimeout` | `number` | `0` | 路由器就绪超时（毫秒），`0` 表示永不超时 |
 
@@ -201,7 +203,7 @@ Uni Router 支持路径和名称两种匹配方式。
 ```ts
 // 字符串形式
 router.push('pages/about/about')
-router.push('/pages/about/about') // 自动补全 /
+router.push('/pages/about/about') // 前导 / 可写可不写
 router.push('pages/about/about?id=1') // 带 query
 
 // 对象形式
@@ -212,10 +214,12 @@ router.push({ path: 'pages/about/about', query: { id: '1' } })
 #### 路径规范化
 
 ```ts
-// 以下写法等价
+// 以下两种写法等价（前导 / 会被自动补齐）
 router.push('pages/about/about')
 router.push('/pages/about/about')
-router.push('pages/about/about/') // 末尾 / 会被忽略
+
+// 末尾 / 不会被自动去除，需与 pages.json 保持一致
+router.push('pages/about/about/') // 与 pages/about/about 不等价
 ```
 
 #### query 解析
@@ -366,16 +370,18 @@ export const routes: RouteConfig[] = [
 
 ```ts
 // vite.config.ts
-import uniRouter from '@meng-xi/vite-plugin'
+import { defineConfig } from 'vite'
+import { generateRouter } from '@meng-xi/vite-plugin'
 
-export default {
+export default defineConfig({
   plugins: [
-    uniRouter({
+    generateRouter({
       pagesJsonPath: 'src/pages.json',
-      outputDir: 'src/router'
+      outputPath: 'src/router.config.ts',
+      dts: true // 可选：同时生成类型声明
     })
   ]
-}
+})
 ```
 
 详见[自动生成路由配置](./auto-generate)。

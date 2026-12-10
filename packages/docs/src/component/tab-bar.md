@@ -163,16 +163,18 @@ function onChange(item, index) {
 | --- | --- | --- |
 | `--mx-tabbar-height` | `50px` | 栏高度 |
 | `--mx-tabbar-background` | `#ffffff` | 背景色（由 `bgColor` prop 自动设置） |
-| `--mx-tabbar-border-color` | `#e5e5e5` | 顶部边框颜色 |
 
 覆盖示例：
 
 ```css
 :root {
   --mx-tabbar-height: 60px;
-  --mx-tabbar-border-color: #f0f0f0;
 }
 ```
+
+::: warning 边框颜色无法通过 CSS 变量覆盖
+`border` 为 `true` 时，组件以内联 `border-top-color` 写入边框颜色，内联样式优先级高于类样式，因此 `--mx-tabbar-border-color` 不生效。边框颜色由 `borderStyle` prop 控制（`black` / `white`）。
+:::
 
 ## 示例
 

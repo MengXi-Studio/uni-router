@@ -352,7 +352,7 @@ router.push({
 - [ ] 处理页面栈深度（小程序上限 10）
 - [ ] 调整 replace 到 TabBar 的逻辑
 - [ ] 关键参数改用 query（params 刷新丢失）
-- [ ] 添加 `interceptUniApi: true` 拦截原生 API
+- [ ] 添加 `interceptUniApi: true` 拦截原生 API（需同时注册 `InterceptorPlugin`，否则只输出警告不生效）
 
 ## 下一步
 

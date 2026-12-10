@@ -19,13 +19,13 @@ interface RouteConfig {
 
 - **Type**: `string`
 - **Required**: Yes
-- **Description**: Page path, must match the path in `pages.json` (without leading `/`)
+- **Description**: Page path, must match the path in `pages.json` (a leading `/` is optional; both forms are normalized internally)
 
 ::: warning Path format
-- ✅ Correct: `'pages/index/index'`, `'pages/user/detail/detail'`
-- ❌ Incorrect: `'/pages/index/index'` (has leading `/`), `'pages/index'` (incomplete)
+- ✅ Correct: `'pages/index/index'`, `'/pages/index/index'`, `'/pages/user/detail/detail'`
+- ❌ Incorrect: `'pages/index'` (incomplete path that does not match `pages.json`)
 
-The path is automatically normalized (leading `/` is added), but it's recommended to keep the same format as `pages.json` in configuration.
+A leading `/` is normalized, so both forms are equivalent. A trailing `/` is not stripped automatically — keep it consistent with the route configuration.
 :::
 
 ```ts
@@ -93,6 +93,7 @@ See [RouteMeta Type](./type-route-meta).
 - `beforeEach`: Global guard, applies to all routes
 - `beforeEnter`: Per-route guard, only applies to this route
 - Execution order: `beforeEach` → `beforeEnter` → `beforeResolve`
+- When `back()` returns to an existing page, `beforeEnter` is not executed — only `beforeEach` → `beforeResolve`
 
 `beforeEnter` is suitable for route-specific validation logic (e.g., order page requires selecting an address first).
 :::

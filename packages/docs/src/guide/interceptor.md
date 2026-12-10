@@ -184,6 +184,8 @@ invoke(args) {
 启用拦截器后，直接调用 `uni.navigateTo()` 的 `success` / `fail` / `complete` 回调**不会被触发**。
 
 因为原始调用被阻止（返回 `false`），转由路由器执行。路由器返回 Promise 而非回调。
+
+例外：H5 平台的 `uni.switchTab` 会被放行并包装 `success` 回调，因此该回调仍会触发（见下文「H5 平台的差异化策略」）。
 :::
 
 ```ts
@@ -229,12 +231,16 @@ if (typeof uni.addInterceptor !== 'function') {
 ### 5. switchTab 的特殊处理
 
 ```ts
-case 'switchTab': {
-  const { path } = parseUniUrl(args.url || '')
-  if (path) {
-    router.push(path) // 转发到 push，路由器会根据 meta.isTab 自动选择 switchTab
-  }
-  break
+// 所有 API 统一在 switch 之前解析 URL
+const { path, query } = parseUniUrl(args.url || '')
+if (!path) return false
+
+switch (api) {
+  case 'switchTab':
+    // 仅小程序 / App 平台走到此处（H5 已在 invoke 阶段放行）
+    consumeNavigationPromise(router.push(path))
+    break
+  // 其他 API 分支...
 }
 ```
 
@@ -285,12 +291,10 @@ function handleWebSwitchTab(args: Record<string, any>): Record<string, any> {
 }
 ```
 
-平台检测通过 `window` / `document` 对象是否存在来识别 H5 平台：
+平台判断统一走 `getPlatform().isH5`：优先读取 `uni.getSystemInfoSync().uniPlatform === 'web'`，旧版本 uni-app 不返回 `uniPlatform` 时回退到 `typeof window` / `typeof document` 推断：
 
 ```ts
-function isWebPlatform(): boolean {
-  return typeof window !== 'undefined' && typeof document !== 'undefined'
-}
+const isH5 = uniPlatform === 'web' || (uniPlatform === '' && typeof window !== 'undefined' && typeof document !== 'undefined')
 ```
 
 ::: warning H5 平台的守卫限制
@@ -447,7 +451,7 @@ const router = createRouter({
 // 登录守卫
 router.beforeEach((to, from) => {
   const isLoggedIn = !!uni.getStorageSync('token')
-  if (to.meta.requireAuth && !isLoggedIn()) {
+  if (to.meta.requireAuth && !isLoggedIn) {
     return { name: 'login' }
   }
 })

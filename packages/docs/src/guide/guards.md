@@ -303,7 +303,7 @@ const router = createRouter({
 ```
 守卫执行
   → 10 秒内未返回结果也未抛出异常
-  → 输出警告: "Navigation guard did not resolve within 10s"
+  → 输出警告: `Navigation guard "<守卫名>" timed out after 10s. Make sure your guard resolves (returns a value or throws).`
   → 自动中止导航 (NAVIGATION_CANCELLED)
 ```
 
@@ -593,8 +593,9 @@ remove()
 | --- | --- | --- | --- |
 | 物理返回键 / 导航栏返回 / `uni.navigateBack` | ✅ `onBackPress` 接入 | — | ❌ |
 | 浏览器后退按钮 / 后退手势 | — | ✅ `popstate` 接入 | — |
-| iOS 边缘滑动返回 | ⚠️ 需配合 `setSideSlipGesture('none')` | — | — |
-| `router.back()` / 程序化 `uni.navigateBack` | ✅ | ✅ | ✅（需注册 `InterceptorPlugin`） |
+| iOS 边缘滑动返回 | ⚠️ 需配置 `app.setSideSlipGesture` 返回 `'none'` | — | — |
+| `router.back()` | ✅ | ✅ | ✅（无需插件，自身执行守卫链） |
+| 外部程序化 `uni.navigateBack` | ✅ | ✅ | 需 `InterceptorPlugin` + `interceptUniApi: true` |
 
 ::: warning 小程序原生返回无法拦截
 小程序右上角/左上角返回、物理返回键、滑动返回由宿主控制，无 `onBackPress` 生命周期、无 `popstate` 事件，`onBeforeBack` 无法拦截。这是平台能力边界。

@@ -352,7 +352,7 @@ router.push({
 - [ ] Handle page stack depth (mini-program limit 10)
 - [ ] Adjust replace-to-TabBar logic
 - [ ] Use query for critical parameters (params lost on refresh)
-- [ ] Add `interceptUniApi: true` to intercept native APIs
+- [ ] Add `interceptUniApi: true` to intercept native APIs (register `InterceptorPlugin` as well; otherwise only a warning is logged and it has no effect)
 
 ## Next Steps
 

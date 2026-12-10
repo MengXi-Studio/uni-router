@@ -20,7 +20,7 @@ uni.navigateTo({ url: '/pages/about/about' })
 await router.push({ name: 'about' })
 ```
 
-**解决方案**：启用 `interceptUniApi: true`，拦截所有原生 API 调用。
+**解决方案**：注册 `InterceptorPlugin` 并启用 `interceptUniApi: true`，拦截原生 API 调用（H5 的 `switchTab` 例外，不经过前置守卫）。
 
 **2. 守卫是否正确返回**
 
@@ -65,7 +65,7 @@ router.beforeEach(async (to, from) => {
 
 ### 现象
 
-`router.push({ path: 'detail', params: { id: 123 } })` 后，目标页面 `route.params` 为空。
+`router.push({ name: 'detail', params: { id: 123 } })` 后，目标页面 `route.params` 为空。
 
 ### 原因
 
@@ -78,18 +78,18 @@ params 存在内存中，H5 刷新后内存丢失。
 ```ts
 // ❌ H5 刷新后 params 丢失
 const route = useRoute()
-console.log(route.params.id) // undefined
+console.log(route.value.params.id) // undefined
 ```
 
 **解决方案**：用 query 传递关键参数，params 仅用于传递复杂对象。
 
 ```ts
 // 关键参数用 query
-await router.push({ path: 'detail', query: { id: '123' } })
+await router.push({ name: 'detail', query: { id: '123' } })
 
 // 复杂对象用 params（接受刷新丢失）
 await router.push({
-  path: 'detail',
+  name: 'detail',
   query: { id: '123' },
   params: { detailData: largeObject }
 })
@@ -111,7 +111,7 @@ console.log(router.currentRoute.params.id) // 可能未更新
 // ✅ 使用 useRoute
 import { useRoute } from '@meng-xi/uni-router'
 const route = useRoute()
-console.log(route.params.id) // 正确
+console.log(route.value.params.id) // 正确
 ```
 
 ## 页面栈溢出
@@ -158,7 +158,7 @@ async function safePush(location) {
 - **App 端**：物理返回键 / 导航栏返回 / `uni.navigateBack` 已通过全局 mixin 的 `onBackPress` 接入返回守卫链，`onBeforeBack` 生效
 - **H5 端**：浏览器后退按钮 / 后退手势已通过 `popstate` 事件接入返回守卫链，`onBeforeBack` 生效
 - **小程序端**：顶部返回箭头、物理返回、滑动返回由宿主控制，无法拦截（仅 `router.back()` / 程序化 `uni.navigateBack` 可拦截）
-- **iOS 侧滑**：默认绕过守卫，需配置 `app.setSideSlipGesture('none')` 禁用
+- **iOS 侧滑**：默认绕过守卫，需配置 `app.setSideSlipGesture` 返回 `'none'` 禁用
 
 ### 解决方案
 
@@ -341,13 +341,13 @@ H5 环境下，访问 `https://example.com/pages/about/about` 刷新后 404。
 
 ### 原因
 
-Uni Router 使用 hash 模式（`#/path`），但用户可能直接访问不带 hash 的 URL。
+H5 的路由模式由 `manifest.json` 的 `h5.router.mode` 决定（`hash` 或 `history`），Uni Router 两种模式都兼容（`getH5LocationPath` 同时处理 hash 与 history）。在 history 模式下直接访问 `https://example.com/pages/about/about` 时，浏览器会向服务器请求该路径，服务器未回退到 `index.html` 就会返回 404。
 
 ### 解决方案
 
 **1. 使用 hash 模式**
 
-确保 URL 形如 `https://example.com/#/pages/about/about`，刷新后 hash 保留。
+将 `manifest.json` 的 `h5.router.mode` 设为 `hash`，确保 URL 形如 `https://example.com/#/pages/about/about`，刷新后 hash 保留。
 
 **2. 服务器配置重定向**
 
@@ -461,12 +461,15 @@ onLaunch((options) => {
 
 ```ts
 // router/index.ts
+import { createRouter, InterceptorPlugin } from '@meng-xi/uni-router'
+
 let router: Router | null = null
 
 export function useAppRouter() {
   if (!router) {
     router = createRouter({
       routes,
+      plugins: [InterceptorPlugin],
       interceptUniApi: true
     })
   }
@@ -474,16 +477,9 @@ export function useAppRouter() {
 }
 ```
 
-**2. HMR 热更新时卸载**
+**2. HMR 热更新时重新创建实例**
 
-```ts
-// vite.config.ts
-if (import.meta.hot) {
-  import.meta.hot.dispose(() => {
-    removeInterceptors()
-  })
-}
-```
+`removeInterceptors` 属于内部 API，未公开导出。HMR 场景请重新创建 router 实例，或直接整页刷新。
 
 ## 类型扩展不生效
 

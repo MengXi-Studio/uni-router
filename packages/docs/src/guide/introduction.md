@@ -132,15 +132,22 @@ App 物理返回键、H5 浏览器后退会经返回守卫链（`onBeforeBack`�
 当用户通过 H5 URL / 小程序场景值 / App deeplink 直接进入页面时，页面由 uni-app 框架直接加载，**不经过路由器导航**，守卫（`beforeEach` 等）未执行。`guardRoute()` 方法可对当前页面补执行守卫链，按守卫结果决定是否重定向：
 
 ```ts
-router.isReady().then(() => {
-  router.guardRoute(undefined, {
-    onAbort: () => router.relaunch({ name: 'home' })
+// App.vue
+import { onLaunch } from '@dcloudio/uni-app'
+import router from './router'
+
+onLaunch((options) => {
+  router.isReady().then(() => {
+    const launchPath = options?.path ? `/${options.path}` : undefined
+    router.guardRoute(launchPath, { onAbort: () => router.relaunch({ name: 'home' }) })
   })
 })
 ```
 
+`onLaunch` 触发时页面栈为空，`currentRoute` 仍是 `START_LOCATION`（path 为 `/`），直接传 `undefined` 会校验 `/` 而不是真实入口页，因此需从 `options.path` 取真实入口路径传入。
+
 ::: tip 返回拦截与状态同步
-App 物理返回键、H5 浏览器后退可由 `onBeforeBack` 返回守卫拦截（iOS 侧滑需配合 `app.setSideSlipGesture('none')`）；小程序原生返回无法拦截。`syncRoute()` 通过全局 mixin 自动处理同步，`guardRoute()` 需手动调用（通常在 `router.isReady()` 回调中执行）。详见[平台兼容性](./compatibility)。
+App 物理返回键、H5 浏览器后退可由 `onBeforeBack` 返回守卫拦截（iOS 侧滑需配置 `app.setSideSlipGesture` 返回 `'none'`）；小程序原生返回无法拦截。`syncRoute()` 通过全局 mixin 自动处理同步，`guardRoute()` 需手动调用（通常在 `router.isReady()` 回调中执行）。详见[平台兼容性](./compatibility)。
 :::
 
 ## 设计哲学

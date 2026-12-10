@@ -41,14 +41,16 @@ router.push('/pages/about/about')
 // 带 query（自动解析）
 router.push('/pages/detail/detail?id=1&name=Tom')
 
-// 命名路由名称（不推荐，建议用 name 形式）
-router.push('about')
+// 字符串只按路径解析，命名路由必须用对象形式
+// router.push('about') 会被解析为路径 /about，而不是 name: 'about'
+router.push({ name: 'about' })
 ```
 
 ::: warning 字符串路径的限制
-- 路径需以 `/` 开头（自动补全）
+- 路径前导 `/` 可省略（自动补全）
 - 无法传递 `params`（仅支持 query 字符串）
 - 无法指定 `animation` / `events` 等高级选项
+- 字符串始终按**路径**解析，不能当作路由名使用
 - 推荐使用对象形式获得完整能力
 :::
 
@@ -63,7 +65,7 @@ interface RouteLocationPathRaw {
   params?: ParamsInput                        // （需 ParamsPlugin）
   persistent?: boolean                        // （需 ParamsPlugin）
   animation?: NavigationAnimation             // （需 AnimationPlugin）
-  events?: EventListeners                     // （需 ChannelPlugin，仅 push 生效）
+  events?: EventListeners                     // （需 ChannelPlugin；默认仅 push 生效）
 }
 ```
 
@@ -91,7 +93,7 @@ interface RouteLocationNamedRaw {
   params?: ParamsInput                        // （需 ParamsPlugin）
   persistent?: boolean                        // （需 ParamsPlugin）
   animation?: NavigationAnimation             // （需 AnimationPlugin）
-  events?: EventListeners                     // （需 ChannelPlugin，仅 push 生效）
+  events?: EventListeners                     // （需 ChannelPlugin；默认仅 push 生效）
 }
 ```
 
@@ -112,7 +114,13 @@ await router.push({
 ## 属性详解
 
 ::: info 插件依赖
-`params`、`persistent`、`animation`、`events` 字段类型始终可用（提供完整类型提示），但运行时需要注册对应插件才生效。未注册插件时使用将抛出 `PLUGIN_REQUIRED` 错误。详见[插件系统](../guide/plugins)。
+`params`、`persistent`、`animation`、`events` 字段类型始终可用（提供完整类型提示），但运行时需要注册对应插件才生效。
+
+- `params` / `events` / `animation` 未注册对应插件时，导航会抛 `PLUGIN_REQUIRED`（`RouterError`）
+- `persistent` 单独使用不会抛错：它只在 ParamsPlugin 下作为持久化开关，未注册插件时被静默忽略
+- 未注册 ChannelPlugin 时 `events` 抛错；启用 `useUniEventChannel: true` 后 `replace` / `relaunch` 也可携带 `events`
+
+详见[插件系统](../guide/plugins)。
 :::
 
 ### path / name
@@ -143,10 +151,9 @@ router.push({ name: 'detail', query: { user: { name: 'Tom' } } })
 // URL: /pages/detail/detail?user=%5Bobject%20Object%5D
 // 接收端：route.value.query.user === '[object Object]'
 
-// ✅ 数组（会被序列化为字符串）
-router.push({ name: 'detail', query: { ids: [1, 2, 3] } })
-// URL: /pages/detail/detail?ids=1%2C2%2C3
-// 接收端：route.value.query.ids === '1,2,3'（字符串）
+// ⚠️ 数组超出 QueryValue 类型（运行时会被 String() 成 '1,2,3'，但类型检查不通过）
+// router.push({ name: 'detail', query: { ids: [1, 2, 3] } })
+// 如需传数组，请先序列化：query: { ids: '1,2,3' } 或改用 params
 ```
 
 ### params
@@ -279,29 +286,37 @@ console.log(route.value.fullPath)
 
 #### _synced
 
+::: warning 内部标记，不建议依赖
+`_synced` 在类型定义中标注为 `@internal`，仅用于区分「导航流程」与「状态同步」，稳定性不作承诺。生产代码请改用 `onRouteChange` 之外的方式（如记录上一次主动导航的目标）判断。
+:::
+
 标记本次路由变化是否为"状态同步"（非完整导航）：
 
 ```ts
 router.onRouteChange((to, from) => {
   if (to._synced) {
-    // 状态同步：如物理返回键、TabBar 点击
+    // 状态同步：如物理返回键、TabBar 点击、router.back() 完成后的同步
     console.log('状态同步，非主动导航')
   } else {
-    // 完整导航：push / replace / back 等
+    // 导航流程写入的 currentRoute：push / replace / relaunch
     console.log('完整导航')
   }
 })
 ```
 
-::: tip _synced 的应用
-- 物理返回键触发时，路由状态会同步但 `_synced` 为 `true`
-- TabBar 点击切换时，`_synced` 也为 `true`
-- 可用于区分主动导航和被动状态变化，决定是否执行某些副作用
+::: tip _synced 的边界
+- 物理返回键、TabBar 点击、H5 浏览器后退：`_synced` 为 `true`
+- `router.back()` 结束后同样通过 `syncCurrentRoute()` 同步，`_synced` 也为 `true`
+- 因此不能用它区分「主动返回」与「被动返回」
 :::
 
 ## 类型解析方法
 
 `RouteLocation` 提供 `queryInt` / `queryNumber` / `queryBool` 三个类型解析方法，从 query 中获取指定类型的数据。
+
+::: tip 空串等价于未提供
+query 值为空串（如 `?id=`）时，三个方法都会直接返回 `defaultValue`（未传默认值则为 `undefined`），不会得到 `NaN` / `false`。
+:::
 
 ### queryInt
 
@@ -332,8 +347,8 @@ const price = route.value.queryNumber('price')  // 99.99
 ```ts
 const route = useRoute()
 
-// 仅识别字符串 'true' / '1' → true，'false' / '0' → false
-// 其他值（含数字 1 / 0、布尔 true / false）返回 defaultValue
+// query 值进入 RouteLocation 前已序列化为字符串（1 → '1'，true → 'true'），
+// 因此 'true' / '1' → true，'false' / '0' → false；无法识别的字符串返回 defaultValue
 const enabled = route.value.queryBool('enabled')          // true
 const debug = route.value.queryBool('debug')              // false
 const unknown = route.value.queryBool('other', false)     // false（无法识别时返回默认值）

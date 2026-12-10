@@ -12,12 +12,12 @@ router.push({ name: 'about' })
   ▼
 ┌─────────────────────────────────────────────────────────┐
 │ 1. performNavigation()                                  │
-│    ├─ 等待 pendingNavigation（并发排队）                  │
-│    ├─ enrichLocationWithParams() 处理 params             │
-│    ├─ matcher.resolve() 解析为 RouteLocation             │
-│    ├─ extractAnimation() / extractEvents() 提取选项       │
-│    ├─ 重复导航检测（仅 push）                              │
-│    └─ 设置 pendingNavigation                             │
+│    ├─ requirePluginForLocation() 校验插件注册           │
+│    ├─ pluginHooks.enrichLocation() 注入内部 key         │
+│    ├─ matcher.resolve() 解析为 RouteLocation            │
+│    ├─ pluginHooks.afterResolve() 提取插件数据           │
+│    ├─ 重复导航检测（仅 push）                           │
+│    └─ executeNavigation() 执行守卫链与导航              │
 └─────────────────────────────────────────────────────────┘
   │
   ▼
@@ -59,8 +59,8 @@ router.push({ name: 'about' })
   │
   ▼
 ┌─────────────────────────────────────────────────────────┐
-│ 4. 清理                                                  │
-│    └─ 清除 pendingNavigation（finally）                  │
+│ 4. 收尾                                                 │
+│    └─ 任务结束推进 navigationQueue                      │
 └─────────────────────────────────────────────────────────┘
 ```
 
@@ -68,35 +68,39 @@ router.push({ name: 'about' })
 
 这是导航的入口，负责准备工作。
 
-### 1.1 并发导航排队
+### 1.1 导航串行队列
+
+所有导航（`push` / `replace` / `relaunch` / `back`）在入口处统一入队：
 
 ```ts
-if (this.pendingNavigation) {
-  await this.pendingNavigation.catch(() => {})
+private enqueueNavigation<T>(task: () => Promise<T>): Promise<T> {
+  const run = this.navigationQueue.then(task, task)
+  this.navigationQueue = run.then(() => undefined, () => undefined)
+  return run
 }
 ```
 
-如果前一次导航未完成，当前导航会等待。这确保同一时刻只有一个导航在进行，避免页面栈混乱。
+`navigationQueue` 初始为 `Promise.resolve()`，新任务通过 `.then(task, task)` 追加到队列末尾。这确保所有导航按调用顺序串行执行，避免页面栈混乱。
 
 ```
 push(a) 开始 ──────────────── 完成
             push(b) 等待 ──────── 开始 ──── 完成
 ```
 
-::: tip 错误已处理
-等待时用 `.catch(() => {})` 吞掉前一次导航的错误，因为错误已通过 `onError` 机制通知。当前导航不应因前一次失败而失败。
+::: tip 失败不阻断后续任务
+`.then(task, task)` 使前一个任务无论成功还是失败都会启动下一个任务；前一次的错误已通过 `onError` 通知，当前导航不会因前一次失败而失败，也不存在全局 pending 状态。
 :::
 
-### 1.2 处理 params
+### 1.2 插件增强（onEnrichLocation）
 
 ```ts
-const enrichedLocation = this.enrichLocationWithParams(location)
+const enrichedLocation = this.pluginHooks.enrichLocation(location)
 ```
 
-如果 `location` 包含 `params`，此步骤会：
-1. 将 `params` 存入 `ParamsManager`（内存 Map 或 storage）
-2. 生成随机 key
-3. 将 key 注入到 `location.query.__params_key`
+路由本身不持有该方法，`enrichLocation` 依次调用插件通过 `onEnrichLocation` 注册的钩子：
+
+- **ParamsPlugin**：将 `params` 存入 `ParamsManager`（内存 Map 或 storage），生成随机 key 并注入 `location.query.__params_key`
+- **ChannelPlugin**：启用 `useUniEventChannel: true` 时注入 `__nav_id`，为内置通道生成导航标识
 
 ```
 输入: { path: 'detail', params: { id: 123 } }
@@ -116,6 +120,8 @@ const to = this.matcher.resolve(enrichedLocation)
 - **名称形式**：通过 `name` 查找 `RouteConfig`，获取 `path` 和 `meta`
 - **query**：合并 `location.query` 和 URL 字符串中的 query
 - **params**：从 `__params_key` 读取实际参数
+
+`matcher.resolve()` 通过 `ParamsManager.peek()` 读取 `__params_key`（不删除），因此导航开始前 `to.params` 就已带上参数。
 
 ```
 输入: { name: 'about', query: { id: '1' } }
@@ -208,39 +214,41 @@ push(protected) → beforeEach 重定向到 login
 
 ### 2.5 调用 uni API
 
-所有守卫通过后，**先**调用 `setCurrentRoute(to)` 提前更新当前路由，**再**根据 `mode` 调用对应的 uni API：
+所有守卫通过后，**先**执行 routeSync hooks 并调用 `setCurrentRoute()` 提前更新当前路由，**再**根据 `mode` 调用对应的 uni API：
 
 ```ts
 // 提前更新 currentRoute，确保目标页 onLoad/onShow 时 route.value 已是完整目标路由（含 name/params）
-// syncRoute 的去重机制会跳过 onShow 中的重复同步，保留此处设置的完整路由信息
-this.routeState.setCurrentRoute(to)
+// 先执行 routeSync hooks，把 __nav_id 等内部 key 从 query 提取到 params
+const toWithSyncedParams = this.applySyncHooks(to)
+this.routeState.setCurrentRoute(toWithSyncedParams)
 
 try {
-  const navOptions = {
-    path: to.path,
-    meta: to.meta,
-    // 实际导航 URL 需要将 __params_key 拼回 query（to.query 已被 matcher 清理，不含内部 key）
-    // 这样 back() 返回时 syncCurrentRoute 可从 URL 读取 key 重建 params
-    query: paramsKey ? { ...to.query, [PARAMS_KEY]: paramsKey } : to.query,
-    animation,
-    events
-  }
+  // 构建导航选项（query 为可变副本），再由插件在 onPrepareNavigation 中写入内部 key
+  const navOptions = this.createNavOptions(to)
+  const prepareCtx = { to, from, mode, pluginData, query: navOptions.query!, options: navOptions }
+  this.pluginHooks.prepareNavigation(prepareCtx)
 
+  let nativeEventChannel: EventChannel | undefined
   if (mode === 'push') {
-    eventChannel = await navigateTo(navOptions)  // 返回 eventChannel
+    nativeEventChannel = await navigateTo(navOptions)  // 返回 eventChannel
   } else if (mode === 'replace') {
     await replaceTo(navOptions)
   } else {
     await relaunchTo(navOptions)
   }
+
+  this.guardManager.runAfterGuards(to, from)
+
+  return { ...to, eventChannel: nativeEventChannel }
 } catch (error) {
-  // API 调用失败，回滚 currentRoute
+  // API 调用失败：回滚 currentRoute → 调用 abort hooks → 以 NAVIGATION_API_ERROR 失败（触发 afterEach 与 onError）
   this.routeState.setCurrentRoute(from)
-  throw error
+  this.pluginHooks.runAbortHooks(pluginData)
+  return this.failNavigation(to, from, RouterErrorCode.NAVIGATION_API_ERROR, undefined, isUniApiError(error) ? error : undefined)
 }
 ```
 
-`navigateTo` / `replaceTo` / `relaunchTo` 内部会根据 `meta.isTab` 选择 `switchTab` 或对应 API。
+`navigateTo` / `replaceTo` / `relaunchTo` 内部会根据 `meta.isTab` 选择 `switchTab` 或对应 API。`__params_key` / `__nav_id` 等内部 key 由插件在 `onPrepareNavigation` 中写入 `ctx.query`（即 `navOptions.query`），最终拼入实际导航 URL，供 `back()` 时重建参数。
 
 ::: tip markRouterCall
 每个 uni API 调用前会执行 `markRouterCall()`，标记此次调用来自路由器。当 `interceptUniApi` 启用时，拦截器通过此标记避免循环拦截。
@@ -274,20 +282,26 @@ return to                        // 其他模式
 `back()` 不经过 `performNavigation`，有独立流程：
 
 ```
-router.back(delta)
+router.back(delta, options)
   │
-  ├─ 等待 pendingNavigation
+  ├─ 入队 navigationQueue（与 push / replace / relaunch 共用同一队列）
   │
-  ├─ 读取页面栈 getCurrentPages()
+  ├─ 参数与栈校验
+  │   ├─ 使用 animation 但未安装 AnimationPlugin → PLUGIN_REQUIRED
+  │   ├─ delta 非正整数 → NAVIGATION_CANCELLED
+  │   └─ 读取页面栈 getCurrentPages()，栈不足 → NAVIGATION_CANCELLED
+  │
   ├─ 计算目标: pages[length - 1 - delta]
-  ├─ 栈不足 → 抛出 NAVIGATION_CANCELLED
-  │
   ├─ matcher.resolve(targetPath) 解析目标
+  │
+  ├─ onBeforeBack 守卫（返回 false 则中止返回）
   │
   ├─ 守卫链（同 executeNavigation）
   │   ├─ beforeEach
   │   ├─ beforeResolve
   │   └─ （无 beforeEnter，因为是返回到已有页面）
+  │
+  ├─ prepareNavigation 钩子（插件修改 navOptions，如注入动画）
   │
   ├─ goBack(delta, animation) 调用 uni.navigateBack
   │
@@ -354,26 +368,17 @@ syncRoute(): void {
 ### 排队机制
 
 ```ts
-// performNavigation
-if (this.pendingNavigation) {
-  await this.pendingNavigation.catch(() => {})
-}
-// ... 准备工作 ...
-this.pendingNavigation = navigationPromise
-try {
-  return await navigationPromise
-} finally {
-  if (this.pendingNavigation === navigationPromise) {
-    this.pendingNavigation = null
-  }
-}
+// enqueueNavigation：push / replace / relaunch / back 全部经此入队
+const run = this.navigationQueue.then(task, task)
+this.navigationQueue = run.then(() => undefined, () => undefined)
+return run
 ```
 
 ### 保证
 
-1. **串行执行**：同一时刻只有一个导航在进行
-2. **错误隔离**：前一次导航失败不影响下一次
-3. **状态一致**：`pendingNavigation` 在 `finally` 中清除，即使异常也不会残留
+1. **串行执行**：所有导航按调用顺序依次执行，同一时刻只有一个任务在跑
+2. **错误隔离**：`.then(task, task)` 使前一个任务失败后仍会启动下一个任务，不会阻断后续导航
+3. **无全局状态**：不存在 pending 字段，队列本身即状态，任务结束后自动推进
 
 ::: warning 守卫中触发导航
 在守卫中调用 `router.push()` 会导致当前导航等待新导航完成，而新导航又等待当前守卫完成，形成死锁。
@@ -430,9 +435,9 @@ router.beforeEach((to, from) => {
   → 实际导航 URL: /detail?__params_key=key
   → route.query 中不包含 __params_key（matcher 解析时已移除）
 
-目标页面读取（push 后首次进入）:
-  route.params = ParamsManager.get(key)
-  → get 是惰性清理：读取后删除该 key（防止重复读取）
+目标页面读取:
+  route.params 直接来自 currentRoute（导航开始前已写入）
+  ParamsManager.get(key) 仅在页面已不在栈中时返回 undefined 并删除该 key
 
 back() 返回原页面:
   → syncCurrentRoute 从 URL 读取 __params_key
@@ -440,15 +445,15 @@ back() 返回原页面:
   → 重建 route.params
 
 页面关闭 / syncRoute:
-  → ParamsManager.cleanupStale() 清理无效 key
+  → ParamsManager.cleanupStale() 清理失效 key（页面栈为空时跳过）
 
 路由器初始化:
-  → ParamsManager.cleanupAll() 清空所有残留
+  → 不再清空 params；失效项由 cleanupStale() 与 peek 的惰性读取负责清理
 ```
 
 ::: tip peek vs get
-- `get(key)`：读取后删除该 key，防止重复读取。适用于 `push` 后目标页首次读取。
-- `peek(key)`：仅读取不删除。适用于 `back()` 后原页面重建 params，因为用户可能反复 `back` 到同一页面。
+- `get(key)`：只在页面已不在栈中时返回 `undefined` 并删除该 key；正常读取不删除。导航流程中不调用 `get()`。
+- `peek(key)`：仅读取不删除，用于 `matcher.resolve()` 与 `syncCurrentRoute` 重建 params。
 :::
 
 ## 完整时序示例
@@ -486,7 +491,7 @@ back() 返回原页面:
    ├─ afterEach(login, home)
    └─ 返回 RouteLocation(login)
 
-6. 清理 pendingNavigation
+6. 任务结束，队列推进到下一个导航
 ```
 
 ## 下一步

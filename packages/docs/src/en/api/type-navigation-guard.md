@@ -155,7 +155,7 @@ remove()
 ```
 
 ::: tip Platform Support
-App wires the back guard via `onBackPress`, H5 via the `popstate` event; mini-program native back (capsule/physical key/swipe) cannot be intercepted. For iOS swipe, pair with `app.setSideSlipGesture('none')` to disable the gesture. See [Guards - Back Guard](../guide/guards#back-guard-onbeforeback).
+App wires the back guard via `onBackPress`, H5 via the `popstate` event; mini-program native back (capsule/physical key/swipe) cannot be intercepted. For iOS swipe, make the `setSideSlipGesture` callback in `createRouter({ app: { setSideSlipGesture } })` return `'none'` to disable it (it is not a router method). See [Guards - Back Guard](../guide/guards#back-guard-onbeforeback).
 :::
 
 ## Execution Order
@@ -253,8 +253,8 @@ router.beforeEach((to, from) => {
   const isLoggedIn = !!uni.getStorageSync('token')
 
   if (to.meta.requireAuth && !isLoggedIn) {
-    // Redirect to login page, use replace to avoid returning to protected page
-    return { name: 'login', query: { redirect: to.fullPath } }
+    // Redirect to login page, use replace to avoid keeping the protected page in the stack
+    return { location: { name: 'login', query: { redirect: to.fullPath } }, mode: 'replace' }
   }
 
   return true

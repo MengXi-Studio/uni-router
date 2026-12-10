@@ -114,7 +114,7 @@ See [Plugin System](../guide/plugins) for details.
 
 - **Type**: `string`
 - **Default**: `'navigator-hover'`
-- **Description**: Style class applied when pressed (non-H5 only), corresponds to `<navigator>`'s `hover-class` attribute. On H5 the component renders an `<a>` and uses native CSS `:hover` for feedback. Set to `'none'` to disable hover effect
+- **Description**: Style class applied when pressed (non-H5 only), corresponds to `<navigator>`'s `hover-class` attribute. On H5 the component renders an `<a>`; its styles contain no `:hover` rule, so write your own styles if you need hover feedback. Set to `'none'` to disable hover effect
 
 ### hoverStopPropagation
 
@@ -339,7 +339,7 @@ async function handleClick(event: unknown) {
 
 ### Why active-class is not supported
 
-vue-router's `active-class` relies on real-time browser URL matching, while uni-app's navigation is managed by the native page stack, and components cannot perceive the current page state. To highlight the link corresponding to the current page, manually check via `useRoute()`:
+vue-router's `active-class` is a component prop, while `RouterLink` does not provide an `activeClass` prop; internally the component already computes matching state via `useLink().isActive` / `isExactActive`, which are derived from `useRoute()`. To highlight the link corresponding to the current page, implement it yourself with `useLink()` / `useRoute()`:
 
 ```vue
 <script setup lang="ts">

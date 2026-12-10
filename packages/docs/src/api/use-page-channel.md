@@ -3,7 +3,19 @@
 获取当前页面与导航方之间的双向通信通道。必须在 Vue 组件的 `setup()` 函数中调用。
 
 ::: tip 前置条件
-需在 `createRouter({ useUniEventChannel: true })` 时启用内置通信管理器。默认模式下（`useUniEventChannel: false`）始终返回 no-op channel，调用 `on` / `emit` 均无效果。
+需同时注册 `ChannelPlugin` 并设置 `createRouter({ useUniEventChannel: true })`：
+
+```ts
+import { createRouter, ChannelPlugin } from '@meng-xi/uni-router'
+
+const router = createRouter({
+  routes: [...],
+  plugins: [ChannelPlugin],
+  useUniEventChannel: true
+})
+```
+
+`navId` 与通道均在 `ChannelPlugin.install()` 内创建，只开启选项而不注册插件时始终返回 no-op channel；默认模式（`useUniEventChannel: false`）下同样始终返回 no-op channel，调用 `on` / `emit` 均无效果。
 :::
 
 ## 类型
@@ -23,8 +35,8 @@ function usePageChannel(): EventChannel
 | `off(event, callback?)` | 移除事件监听器 |
 | `emit(event, ...args)` | 向导航方发送事件 |
 
-- 有 `__nav_id` 时返回与导航方共享的 `UniEventChannel` 实例
-- 无 `__nav_id` 时返回 `noopChannel`（空操作通道，避免调用方需判空）
+- 按 `route.params.__navId` 取到 navId 时，返回与导航方共享的 `UniEventChannel` 实例
+- 无 navId 时返回 `noopChannel`（空操作通道，避免调用方需判空）
 - 页面卸载时自动销毁通道并清理所有监听器
 
 ## 工作原理
@@ -152,8 +164,8 @@ channel.once('init', (data) => {
 | 时序问题 | emit 早于 on 时事件丢失 | 粘性缓存，不丢失 |
 | 调用方式 | `getCurrentPages()[last].getOpenerEventChannel()` | 直接调用，自动绑定 |
 | 生命周期清理 | 手动管理 | 页面卸载自动销毁 |
-| H5 刷新 | 通道丢失 | `__nav_id` 持久化，可重建 |
-| 前置条件 | 无 | 需 `useUniEventChannel: true` |
+| H5 刷新 | 通道丢失 | 导航方实例已销毁，重建的是新通道，无法再与发起页通信（`__nav_id` 仅保留在 URL 中，通道注册表在内存里） |
+| 前置条件 | 无 | 需注册 `ChannelPlugin` 并设置 `useUniEventChannel: true` |
 
 ## 下一步
 

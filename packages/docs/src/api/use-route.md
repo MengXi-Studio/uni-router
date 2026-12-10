@@ -19,7 +19,7 @@ function useRoute(): Ref<RouteLocation>
 ::: tip 响应式原理
 `useRoute()` 返回的是响应式引用，当路由发生变化时会自动更新。同一路由器实例共享同一个响应式 ref，确保所有组件获取一致的路由状态。
 
-底层实现：路由器内部维护一个 `ref<RouteLocation>`，每次导航完成或状态同步时更新此 ref，所有 `useRoute()` 调用都返回同一个 ref。
+底层实现：组合式模块内部维护一个 `WeakMap<Router, Ref<RouteLocation>>`，在首次调用 `useRoute()` 时为该路由器实例创建 `ref` 并订阅 `router.onRouteChange`；之后同一路由器实例的所有 `useRoute()` 调用都复用这个 ref，路由变化时由订阅回调更新其值。
 :::
 
 ## 调用约束

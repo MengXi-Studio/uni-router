@@ -303,7 +303,7 @@ const router = createRouter({
 ```
 Guard execution
   → Doesn't return a result or throw within 10 seconds
-  → Outputs warning: "Navigation guard did not resolve within 10s"
+  → Outputs warning: `Navigation guard "<guard name>" timed out after 10s. Make sure your guard resolves (returns a value or throws).`
   → Auto-aborts navigation (NAVIGATION_CANCELLED)
 ```
 
@@ -593,8 +593,9 @@ Back triggered
 | --- | --- | --- | --- |
 | Physical back / navigation-bar back / `uni.navigateBack` | ✅ via `onBackPress` | — | ❌ |
 | Browser back button / back gesture | — | ✅ via `popstate` | — |
-| iOS edge swipe back | ⚠️ requires `setSideSlipGesture('none')` | — | — |
-| `router.back()` / programmatic `uni.navigateBack` | ✅ | ✅ | ✅ (requires `InterceptorPlugin`) |
+| iOS edge swipe back | ⚠️ requires `app.setSideSlipGesture` to return `'none'` | — | — |
+| `router.back()` | ✅ | ✅ | ✅ (no plugin needed; runs the guard chain itself) |
+| External programmatic `uni.navigateBack` | ✅ | ✅ | requires `InterceptorPlugin` + `interceptUniApi: true` |
 
 ::: warning Mini-program native back cannot be intercepted
 Mini-program top-left/top-right back, physical back, and swipe back are controlled by the host. There is no `onBackPress` lifecycle or `popstate` event, so `onBeforeBack` cannot intercept them. This is a platform capability boundary.

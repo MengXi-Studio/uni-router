@@ -1,6 +1,11 @@
 # RouterError
 
-路由器错误类型，封装路由/导航过程中发生的各种错误。可通过 `router.onError` 全局捕获，或通过 `try-catch` 局部处理。
+路由器错误类型，封装路由/导航过程中发生的各种错误。
+
+捕获方式分两类：
+
+- **导航失败**（守卫中止 / 取消、重复导航、uni API 失败）实际是 `NavigationFailure`，会经 `router.onError` 上报，同时让导航 Promise reject
+- **入口校验错误**（`ROUTE_NOT_FOUND`、`PLUGIN_REQUIRED`、`SETUP_ERROR`）直接在导航 Promise 上抛出，**不经过 `onError`**，只能用 `try-catch` 处理
 
 ## 类型定义
 
@@ -63,9 +68,11 @@ class NavigationFailure extends RouterError {
 | `cause` | `UniApiError \| undefined` | 原始错误原因，仅 `NAVIGATION_API_ERROR` 时存在 |
 
 ```ts
+import { isNavigationFailure, RouterErrorCode } from '@meng-xi/uni-router'
+
 router.onError((err) => {
-  if (err.code === RouterErrorCode.NAVIGATION_API_ERROR) {
-    // err 是 NavigationFailure，可访问 to/from/cause
+  // onError 的参数声明类型是 RouterError，导航失败运行时为 NavigationFailure，需先收窄
+  if (isNavigationFailure(err, RouterErrorCode.NAVIGATION_API_ERROR)) {
     console.error(`从 ${err.from.fullPath} 到 ${err.to.fullPath} 失败`)
     console.error('失败的 API:', err.cause?.api)
     console.error('原始错误:', err.cause?.cause.errMsg)
@@ -113,13 +120,13 @@ router.onError((err) => {
 
 | 错误码 | 说明 | 触发场景 | 是否可恢复 |
 | --- | --- | --- | --- |
-| `NAVIGATION_ABORTED` | 导航被守卫中止 | 守卫 `return false` | 是 |
-| `NAVIGATION_CANCELLED` | 导航被取消 | 守卫超时/异常、重定向超限、栈不足 | 是 |
+| `NAVIGATION_ABORTED` | 导航被守卫中止 | 守卫 `return false`、`onBeforeBack` 返回 `false` | 是 |
+| `NAVIGATION_CANCELLED` | 导航被取消 | 守卫超时/异常、重定向超限、栈不足、`back(delta)` 非法 | 是 |
 | `NAVIGATION_DUPLICATED` | 重复导航 | `push` 到当前已处于的页面 | 是 |
 | `ROUTE_NOT_FOUND` | 路由未找到 | 严格模式下使用未定义的命名路由 | 是 |
 | `NAVIGATION_API_ERROR` | uni API 调用失败 | `uni.navigateTo` 等调用失败（如栈溢出） | 是 |
 | `PLUGIN_REQUIRED` | 插件未注册 | 使用了插件提供的功能但对应插件未注册 | 是 |
-| `SETUP_ERROR` | 初始化/使用错误 | `useRouter()` 在 setup 外调用 | 否 |
+| `SETUP_ERROR` | 初始化/使用错误 | `useRouter()` 在 setup 外调用，或未执行 `app.use(router)` | 否 |
 
 ::: tip 错误码判断
 推荐使用 `RouterErrorCode` 常量而非硬编码字符串，避免拼写错误：
@@ -137,9 +144,11 @@ if (err.code === RouterErrorCode.NAVIGATION_DUPLICATED) {
 
 ### router.onError（全局）
 
-注册全局错误处理器，捕获所有导航错误：
+注册全局错误处理器，接收导航流程中的失败（均为 `NavigationFailure`）：
 
 ```ts
+import { isNavigationFailure, RouterErrorCode } from '@meng-xi/uni-router'
+
 const remove = router.onError((err, to, from) => {
   console.error('[导航错误]', {
     code: err.code,
@@ -149,12 +158,10 @@ const remove = router.onError((err, to, from) => {
   })
 
   switch (err.code) {
-    case RouterErrorCode.ROUTE_NOT_FOUND:
-      uni.showToast({ title: '页面不存在', icon: 'none' })
-      break
     case RouterErrorCode.NAVIGATION_API_ERROR:
       uni.showToast({ title: '导航失败', icon: 'none' })
-      console.error('原始错误:', err.cause)
+      // 声明类型是 RouterError，需收窄后才能访问 NavigationFailure 的 cause
+      if (isNavigationFailure(err)) console.error('原始错误:', err.cause)
       break
     case RouterErrorCode.NAVIGATION_ABORTED:
       // 守卫中止，通常无需提示
@@ -165,6 +172,8 @@ const remove = router.onError((err, to, from) => {
 // 移除处理器
 remove()
 ```
+
+`ROUTE_NOT_FOUND` / `PLUGIN_REQUIRED` 等入口校验错误不会进入这里，需在 `try-catch` 中处理。
 
 ### try-catch（局部）
 
@@ -185,10 +194,10 @@ try {
 ```
 
 ::: tip onError vs try-catch
-- `onError`：全局捕获，适合统一处理（如埋点、默认提示）
-- `try-catch`：局部捕获，适合特定场景的差异化处理
+- `onError`：只接收导航流程中的失败（`NavigationFailure`），适合统一处理（如埋点、默认提示）
+- `try-catch`：能捕获全部错误，包括不进 `onError` 的入口校验错误（`ROUTE_NOT_FOUND`、`PLUGIN_REQUIRED`）
 
-两者**不冲突**，`onError` 触发后 Promise 仍会 reject，可被 `try-catch` 捕获。
+两者**不冲突**：导航失败会先触发 `onError`，随后 Promise 仍 reject，可被 `try-catch` 捕获。
 :::
 
 ## 常见错误场景
@@ -266,14 +275,16 @@ await router.push({ name: 'not-exist' }) // 抛出 ROUTE_NOT_FOUND
 uni 导航 API 调用失败，`cause` 携带原始错误信息：
 
 ```ts
+import { isNavigationFailure, RouterErrorCode } from '@meng-xi/uni-router'
+
 // 小程序页面栈已达 10 层上限
 await router.push({ name: 'page11' })
 // 抛出 NAVIGATION_API_ERROR
 // err.cause.api === 'navigateTo'
 // err.cause.cause.errMsg 包含 'limit exceed'
 
-router.onError((err) => {
-  if (err.code === RouterErrorCode.NAVIGATION_API_ERROR) {
+router.onError(async (err) => {
+  if (isNavigationFailure(err, RouterErrorCode.NAVIGATION_API_ERROR)) {
     if (String(err.cause?.cause.errMsg).includes('limit')) {
       // 页面栈溢出，改用 relaunch 重置栈
       await router.relaunch(err.to)
@@ -298,11 +309,12 @@ await router.push({ path: '/detail', animation: { type: 'fade-in' } })
 
 **触发场景**：
 
-| 功能 | 所需插件 |
-| --- | --- |
-| `params` / `persistent` | `ParamsPlugin` |
-| `animation` | `AnimationPlugin` |
-| `events` | `ChannelPlugin` |
+| 功能 | 所需插件 | 未注册时 |
+| --- | --- | --- |
+| `params` | `ParamsPlugin` | 抛 `PLUGIN_REQUIRED` |
+| `animation` | `AnimationPlugin` | 抛 `PLUGIN_REQUIRED` |
+| `events` | `ChannelPlugin` | 抛 `PLUGIN_REQUIRED` |
+| `persistent` | `ParamsPlugin` | 不抛错，静默忽略 |
 
 **处理方式**：注册对应插件或使用 `router.hasPlugin()` 检查后再使用。详见[插件系统](../guide/plugins)。
 
@@ -313,6 +325,9 @@ await router.push({ path: '/detail', animation: { type: 'fade-in' } })
 ```ts
 // useRouter() 在 setup 外调用
 const router = useRouter() // 抛出 SETUP_ERROR
+
+// 或忘记安装路由器
+app.use(router) // 未调用时，useRouter() 同样抛出 SETUP_ERROR
 ```
 
 ## 错误处理策略
@@ -320,6 +335,9 @@ const router = useRouter() // 抛出 SETUP_ERROR
 ### 分级处理
 
 ```ts
+import { RouterErrorCode } from '@meng-xi/uni-router'
+
+// onError 只接收导航失败（NavigationFailure）
 router.onError((err) => {
   switch (err.code) {
     // 静默错误：不提示用户
@@ -333,22 +351,24 @@ router.onError((err) => {
       return
 
     // 严重错误：弹窗提示
-    case RouterErrorCode.ROUTE_NOT_FOUND:
     case RouterErrorCode.NAVIGATION_API_ERROR:
-    case RouterErrorCode.PLUGIN_REQUIRED:
       uni.showModal({
         title: '出错了',
         content: err.message,
         showCancel: false
       })
       return
-
-    // 初始化错误
-    case RouterErrorCode.SETUP_ERROR:
-      console.error('[初始化错误]', err)
-      return
   }
 })
+
+// 入口校验错误（ROUTE_NOT_FOUND / PLUGIN_REQUIRED）只能在调用处捕获
+try {
+  await router.push({ name: 'not-exist' })
+} catch (err) {
+  if (err.code === RouterErrorCode.ROUTE_NOT_FOUND) {
+    uni.showToast({ title: '页面不存在', icon: 'none' })
+  }
+}
 ```
 
 ### 全局 + 局部协作

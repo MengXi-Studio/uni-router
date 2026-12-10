@@ -20,7 +20,7 @@ uni.navigateTo({ url: '/pages/about/about' })
 await router.push({ name: 'about' })
 ```
 
-**Solution**: Enable `interceptUniApi: true` to intercept all native API calls.
+**Solution**: Register `InterceptorPlugin` and enable `interceptUniApi: true` to intercept native API calls (H5 `switchTab` is the exception and does not run before guards).
 
 **2. Is the guard returning correctly**
 
@@ -67,7 +67,7 @@ router.beforeEach(async (to, from) => {
 
 ### Symptom
 
-After `router.push({ path: 'detail', params: { id: 123 } })`, the target page's `route.params` is empty.
+After `router.push({ name: 'detail', params: { id: 123 } })`, the target page's `route.params` is empty.
 
 ### Cause
 
@@ -80,18 +80,18 @@ params are stored in memory; H5 refresh loses memory.
 ```ts
 // ❌ params lost after H5 refresh
 const route = useRoute()
-console.log(route.params.id) // undefined
+console.log(route.value.params.id) // undefined
 ```
 
 **Solution**: Use query for critical params, params only for complex objects.
 
 ```ts
 // Critical params via query
-await router.push({ path: 'detail', query: { id: '123' } })
+await router.push({ name: 'detail', query: { id: '123' } })
 
 // Complex objects via params (accept refresh loss)
 await router.push({
-  path: 'detail',
+  name: 'detail',
   query: { id: '123' },
   params: { detailData: largeObject }
 })
@@ -113,7 +113,7 @@ console.log(router.currentRoute.params.id) // May not be updated
 // ✅ Use useRoute
 import { useRoute } from '@meng-xi/uni-router'
 const route = useRoute()
-console.log(route.params.id) // Correct
+console.log(route.value.params.id) // Correct
 ```
 
 ## Page Stack Overflow
@@ -160,7 +160,7 @@ Different platforms have different back interception capabilities:
 - **App**: Physical back / navigation-bar back / `uni.navigateBack` are wired into the back guard chain via the global mixin's `onBackPress`; `onBeforeBack` works
 - **H5**: Browser back button / back gesture are wired into the back guard chain via the `popstate` event; `onBeforeBack` works
 - **Mini-program**: Top back arrow, physical back, and swipe back are controlled by the host and cannot be intercepted (only `router.back()` / programmatic `uni.navigateBack` can be intercepted)
-- **iOS swipe**: Bypasses guards by default; configure `app.setSideSlipGesture('none')` to disable
+- **iOS swipe**: Bypasses guards by default; configure `app.setSideSlipGesture` to return `'none'` to disable it
 
 ### Solution
 
@@ -344,13 +344,13 @@ In H5, accessing `https://example.com/pages/about/about` returns 404 after refre
 
 ### Cause
 
-Uni Router uses hash mode (`#/path`), but users may directly access URLs without hash.
+H5's routing mode is determined by `manifest.json`'s `h5.router.mode` (`hash` or `history`), and Uni Router supports both (`getH5LocationPath` handles hash and history). In history mode, directly accessing `https://example.com/pages/about/about` makes the browser request that path from the server; if the server doesn't fall back to `index.html`, it returns 404.
 
 ### Solution
 
 **1. Use hash mode**
 
-Ensure URL is like `https://example.com/#/pages/about/about`; hash is preserved after refresh.
+Set `manifest.json`'s `h5.router.mode` to `hash` and ensure the URL looks like `https://example.com/#/pages/about/about`; the hash is preserved after refresh.
 
 **2. Server redirect configuration**
 
@@ -464,12 +464,15 @@ More than one router instance with `interceptUniApi: true` enabled. Interceptors
 
 ```ts
 // router/index.ts
+import { createRouter, InterceptorPlugin } from '@meng-xi/uni-router'
+
 let router: Router | null = null
 
 export function useAppRouter() {
   if (!router) {
     router = createRouter({
       routes,
+      plugins: [InterceptorPlugin],
       interceptUniApi: true
     })
   }
@@ -477,16 +480,9 @@ export function useAppRouter() {
 }
 ```
 
-**2. Unload on HMR hot reload**
+**2. Recreate the instance on HMR**
 
-```ts
-// vite.config.ts
-if (import.meta.hot) {
-  import.meta.hot.dispose(() => {
-    removeInterceptors()
-  })
-}
-```
+`removeInterceptors` is an internal API and is not publicly exported. For HMR, recreate the router instance or do a full page refresh.
 
 ## Type Extension Not Working
 
